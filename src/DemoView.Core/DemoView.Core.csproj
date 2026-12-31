@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The arithmetic of the view. No Windows here, so it is tested anywhere. -->
+  <PropertyGroup>
+    <TargetFramework>$(DvTfm)</TargetFramework>
+    <RootNamespace>DemoView</RootNamespace>
+    <Version>$(DvVersion)</Version>
+  </PropertyGroup>
+
+</Project>

@@ -1,0 +1,11 @@
+bin/
+obj/
+publish/
+*.user
+.vs/
+.vscode/
+*.log
+# Private notes and settings of one PC: this repository is public.
+CLAUDE.local.md
+.claude/settings.local.json
+config.json

@@ -1,0 +1,105 @@
+# DemoView — notes for Claude
+
+Windows tray program (C#, .NET 10, WinForms) for live demonstrations. The extra screen
+(Extend mode, not Duplicate) shows the part of the main screen around the mouse, as large as
+the extra screen's own resolution. The view follows the mouse and stops at edges and corners.
+Talk to the owner in Thai. UI text and README are Thai; code, comments and this file English.
+
+## Owner's decisions (31 Dec 2026)
+
+- Windows only. Target: Windows 11 x64. Windows 10 is not a goal.
+- The main screen is where the presenter works (Windows' primary screen).
+- Typical hardware: a portable 1920x1080 60 Hz USB-C extra screen; main screens of 1920x1080,
+  2560x1440 or 3440x1440.
+- 1920x1080 on both: at zoom 1 the picture is a plain duplicate and does not move. That is
+  correct; zoom is what makes it follow the mouse there.
+
+## This repository is public
+
+- Nothing private goes in: no names of people, shops or customers, no addresses of servers, no
+  passwords or keys, no paths with a user name, no details of the owner's own PCs or purchases.
+  What was committed once stays in the history, so check `git diff --staged` before a commit.
+- Pictures for the README or an issue: the program films the whole screen. Use an empty desktop
+  or `--pattern`, never a screen with real work on it.
+- The log holds screen sizes, states and errors only. Never log window titles or pictures.
+- Settings (phase 2) belong to each PC, in `%APPDATA%\DemoView`, never in the repository.
+- Private notes go in `CLAUDE.local.md`, which git ignores.
+- Commit with the owner's GitHub noreply address (`git config user.email`).
+
+## Commands
+
+```
+dotnet run --project tests/DemoView.Tests          # checks; exit code 0 = passed
+dotnet run --project src/DemoView -- --preview     # no extra screen: ordinary window, 1920x1080
+dotnet run --project src/DemoView                  # the real thing, needs an extra screen
+dotnet publish src/DemoView -c Release -o publish  # one self-contained DemoView.exe
+```
+
+Options: `--preview [WxH]`, `--zoom N` (1 to 3), `--pattern` (test picture instead of capture;
+the colour of each pixel encodes its position, see `PatternSource`).
+Log: `%LOCALAPPDATA%\DemoView\demoview.log`. Quit a running copy (Ctrl+Alt+End) before building:
+only one runs at a time and it locks its files.
+
+## Layout
+
+- `src/DemoView.Core/ViewMath.cs` — which part is shown and where: centring, clamping, zoom
+  steps, black borders. Pure arithmetic, no Windows. Every change gets a check in
+  `tests/DemoView.Tests/Program.cs`.
+- `src/DemoView/TrayApp.cs` — tray menu, hotkeys, start/stop/restart. UI thread.
+- `src/DemoView/ViewLoop.cs` — the view thread: newest frame, mouse position, draw. Owns all
+  graphics objects.
+- `src/DemoView/OutputForm.cs` — the borderless window on the extra screen, or the preview.
+- `src/DemoView/Capture/ScreenSource.cs` — Windows.Graphics.Capture of the main screen.
+- `src/DemoView/Interop/` — `Gpu.cs` (Direct3D 11), `Com.cs`, `Native.cs` (user32, dwmapi).
+
+## Rules that are easy to break
+
+- No NuGet packages. COM methods are called by their number in the method table. A wrong number
+  crashes the program without an exception, so take numbers and GUIDs from the Windows headers
+  or windows-rs, never from memory.
+- Everything is in physical pixels (PerMonitorV2). `OutputForm` ignores WM_DPICHANGED on purpose.
+- The window on the extra screen must never take the focus from the program being shown.
+- Graphics objects are used on the view thread only, controls on the UI thread only. From the
+  view thread use `_ui.BeginInvoke`, never `Invoke`: `Stop()` waits for that thread.
+- On any screen change the window closes first and starts again 0.8 s later. Otherwise Windows
+  moves it over the main screen when the extra one is unplugged.
+- The preview window is excluded from capture (WDA_EXCLUDEFROMCAPTURE), or it films itself.
+- Captured frames must be closed (`WinRt.CloseAndRelease`): the pool has only two.
+- Hotkeys: Ctrl+Alt+Q belongs to NgernKao, another program of the owner. Do not use it.
+- Warnings are errors.
+
+## Status
+
+Phase 1 is written (0.1.0). Tested on Wine with 3440x1440 + 1920x1080 screens and `--pattern`:
+position exact to the pixel at centre, corners and edge, zoom, hotkeys, no movement while the
+mouse is on the extra screen, unplug/replug (simulated display-change message), preview, quit.
+
+**Not tested: real capture.** Wine has no Windows.Graphics.Capture, so `ScreenSource.cs` has only
+been compiled. Not tested either: `dotnet publish`. There is no GitHub workflow yet. Do this first, on
+Windows 11:
+
+1. `dotnet run --project src/DemoView -- --preview`: the picture appears, follows the mouse,
+   stops at edges; the pointer is in it; no yellow border around the main screen; the preview
+   does not show itself.
+2. Ctrl+Alt+= / Ctrl+Alt+- / Ctrl+Alt+0 / Ctrl+Alt+End.
+3. Play a video on the main screen: smooth? CPU in Task Manager?
+4. With a real extra screen: focus stays on the main screen; different Windows scale on the two
+   screens; unplug and replug USB-C; Win+L and back; sleep and wake.
+
+If it crashes without a message, look at `ScreenSource.cs` first, and at the last log line.
+
+## Next
+
+Phase 2, daily use:
+- lock the mouse to the main screen (can be turned off)
+- hotkeys: freeze the picture; hide the window (PowerPoint also wants the extra screen)
+- choose the extra screen when there are several; keep the PC awake while showing
+- remember settings; choose hotkeys
+
+Phase 3, for the audience:
+- "quiet zone": the view moves only when the mouse nears the edge of the picture, so it does not
+  sway all the time
+- highlight ring around the mouse, click effect
+- "whole screen" zoom level, below 1x, for 2560 and 3440 main screens (an idea, not yet agreed)
+
+Start a phase only after the owner has tried the one before it on real screens.

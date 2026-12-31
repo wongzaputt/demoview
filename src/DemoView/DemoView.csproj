@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- DemoView: shows the part of the main screen around the mouse on the
+       extra screen. Tray program, no packages: Direct3D 11 and
+       Windows.Graphics.Capture are called directly (Interop/). -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>$(DvTfm)-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <AssemblyName>DemoView</AssemblyName>
+    <RootNamespace>DemoView</RootNamespace>
+    <Version>$(DvVersion)</Version>
+    <Product>DemoView</Product>
+    <Description>Shows the area around the mouse on an extended display</Description>
+    <Copyright>MIT License</Copyright>
+
+    <!-- One self-contained .exe for Windows 11 x64: nothing to install. -->
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <DebugType>none</DebugType>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\DemoView.Core\DemoView.Core.csproj" />
+  </ItemGroup>
+
+</Project>
