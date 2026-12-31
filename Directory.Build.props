@@ -2,7 +2,7 @@
   <!-- One place for the .NET version and the program version. -->
   <PropertyGroup>
     <DvTfm Condition="'$(DvTfm)' == ''">net10.0</DvTfm>
-    <DvVersion>0.2.0</DvVersion>
+    <DvVersion>0.3.0</DvVersion>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>latest</LangVersion>

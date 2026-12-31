@@ -50,6 +50,8 @@ only one runs at a time and it locks its files.
   graphics objects.
 - `src/DemoView/HelpForm.cs` — "คู่มือการใช้": every hotkey in Thai. Keep it, the README and
   `TrayApp.AddKeys` in step.
+- `src/DemoView/MirrorForm.cs` — small window on the main screen with what the audience sees.
+  `Gpu.SetMirror` draws it: a second swap chain, after the extra screen's.
 - `src/DemoView/OutputForm.cs` — the borderless window on the extra screen, or the preview.
 - `src/DemoView/Capture/ScreenSource.cs` — Windows.Graphics.Capture of the main screen.
 - `src/DemoView/Interop/` — `Gpu.cs` (Direct3D 11), `Com.cs`, `Native.cs` (user32, dwmapi).
@@ -65,7 +67,8 @@ only one runs at a time and it locks its files.
   view thread use `_ui.BeginInvoke`, never `Invoke`: `Stop()` waits for that thread.
 - On any screen change the window closes first and starts again 0.8 s later. Otherwise Windows
   moves it over the main screen when the extra one is unplugged.
-- The preview window is excluded from capture (WDA_EXCLUDEFROMCAPTURE), or it films itself.
+- The preview and the mirror are excluded from capture (WDA_EXCLUDEFROMCAPTURE), or they film
+  themselves. If that fails, the mirror is not shown at all.
 - Captured frames must be closed (`WinRt.CloseAndRelease`): the pool has only two.
 - Hotkeys: Ctrl+Alt+Q belongs to NgernKao, another program of the owner. Do not use it: quit is Ctrl+Alt+X, twice within 2 s (owner, 31 Dec 2026).
 - Paused must never show the live screen: a restart while paused shows black until Ctrl+Alt+P.
@@ -92,18 +95,23 @@ Passed on Windows 11, seen by the owner, with the log read after each step:
 
 Not tested on real hardware yet:
 
-- A real 1920x1080 extra screen, the typical one. Only the preview had that size.
+- A main screen with more pixels than the extra one (3440x1440 or 2560x1440 with 1920x1080), where
+  the view moves at zoom 1. Only the preview had that. Two equal screens have been tried.
 - Main screen at another scale than 100%.
 - Unplug and replug within a second or two; a long sleep.
 
 Phase 2, first part, is written (0.2.0): hide (Ctrl+Alt+H), pause (P), mouse lock (L, on from the
 start), quit with X twice, help window. Checked on a real extra screen with messages sent to the
 program and pixels read back. The owner then used the published DemoView.exe on another PC:
-works well (screen sizes there not noted).
+works well, main and extra screen both 1920x1080. Released as v0.2.0.
+
+0.3.0, not released: the mirror (tray menu only, opacity 40 to 100%). Checked on a real extra
+screen: never in the picture there, at 40% too; drawing is as fast as without it. The owner
+tried it: works well.
 
 `.github/workflows/build.yml` checks and builds every push to main and every pull request. To
 release: set `DvVersion` in `Directory.Build.props`, commit, then push the tag `v` + that version;
-the workflow makes the GitHub Release with `DemoView.exe`. It has not run on GitHub yet.
+the workflow makes the GitHub Release with `DemoView.exe`.
 
 The log says why the program quit (`Quit: hotkey`, `menu`, `window closed, ...`). If it crashes
 without a message, look at `ScreenSource.cs` first, and at the last log line.

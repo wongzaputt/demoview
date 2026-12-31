@@ -53,10 +53,22 @@ public sealed unsafe class Gpu : IDisposable
             o.uv = part.xy + t * part.zw;
             return o;
         }
+        // For the small mirror: the average of 4x4 points, so that text does not flicker.
+        float4 small(P i) : SV_Target
+        {
+            float2 size = float2(ddx(i.uv.x), ddy(i.uv.y));
+            float3 sum = 0;
+            [unroll] for (int y = 0; y < 4; y++)
+                [unroll] for (int x = 0; x < 4; x++)
+                    sum += pic.SampleLevel(smp, i.uv + ((float2(x, y) + 0.5) / 4 - 0.5) * size, 0).rgb;
+            return float4(sum / 16, 1);
+        }
         float4 ps(P i) : SV_Target { return float4(pic.Sample(smp, i.uv).rgb, 1); }
         """;
 
     nint _device, _context, _dxgi, _swap, _target, _vs, _ps, _constants, _sharp, _smooth, _picture, _pictureView, _frozen, _frozenView;
+    nint _mirror, _mirrorTarget, _psSmall;
+    int _width, _height, _mirrorScale;
 
     public nint DxgiDevice => _dxgi;
     public int PictureWidth { get; private set; }
@@ -91,11 +103,12 @@ public sealed unsafe class Gpu : IDisposable
         _dxgi = Com.Query(_device, IID_DxgiDevice1);
         ((delegate* unmanaged[Stdcall]<nint, uint, int>)Com.Table(_dxgi)[12])(_dxgi, 1); // at most one frame waiting
 
-        CreateSwapChain(window, width, height);
+        (_width, _height) = (width, height);
+        (_swap, _target) = CreateSwapChain(window, width, height);
         CreatePipeline();
     }
 
-    void CreateSwapChain(nint window, int width, int height)
+    (nint swap, nint target) CreateSwapChain(nint window, int width, int height)
     {
         nint adapter = 0, factory = 0, swap = 0, back = 0, target = 0;
         try
@@ -108,19 +121,35 @@ public sealed unsafe class Gpu : IDisposable
                 W = (uint)width, H = (uint)height, Format = FormatBgra8, SampleCount = 1,
                 Usage = 0x20,   // render target
                 Buffers = 2,
-                Scaling = 0,    // stretched to the window: only the preview window differs in size
+                Scaling = 0,    // stretched to the window: the preview and the mirror differ in size
                 Effect = 4,     // flip discard
                 Alpha = 3,      // ignore
             };
             Com.Check(((delegate* unmanaged[Stdcall]<nint, nint, nint, SwapChainDesc*, void*, nint, nint*, int>)Com.Table(factory)[15])
                 (factory, _device, window, &d, null, 0, &swap), "CreateSwapChainForHwnd");
-            _swap = swap;
             iid = IID_Texture2D;
-            Com.Check(((delegate* unmanaged[Stdcall]<nint, uint, Guid*, nint*, int>)Com.Table(_swap)[9])(_swap, 0, &iid, &back), "GetBuffer");
+            Com.Check(((delegate* unmanaged[Stdcall]<nint, uint, Guid*, nint*, int>)Com.Table(swap)[9])(swap, 0, &iid, &back), "GetBuffer");
             Com.Check(((delegate* unmanaged[Stdcall]<nint, nint, void*, nint*, int>)Com.Table(_device)[9])(_device, back, null, &target), "CreateRenderTargetView");
-            _target = target;
+            return (swap, target);
         }
+        catch { Com.Release(ref swap); throw; }
         finally { Com.Release(ref back); Com.Release(ref factory); Com.Release(ref adapter); }
+    }
+
+    // A second, small window that shows the same as the extra screen. 0 = none.
+    // The audience's picture matters more: a mirror that fails is only logged.
+    public void SetMirror(nint window)
+    {
+        if (_mirror != 0)
+        {
+            Com.Release(ref _mirrorTarget); Com.Release(ref _mirror);
+            ((delegate* unmanaged[Stdcall]<nint, void>)Com.Table(_context)[110])(_context); // ClearState
+            ((delegate* unmanaged[Stdcall]<nint, void>)Com.Table(_context)[111])(_context); // Flush: the window is free again
+        }
+        if (window == 0) return;
+        _mirrorScale = Math.Max(1, (int)Math.Round(_width / 960.0));
+        try { (_mirror, _mirrorTarget) = CreateSwapChain(window, _width / _mirrorScale, _height / _mirrorScale); }
+        catch (COMException e) { Log.Write("No mirror on the main screen: " + e.Message); }
     }
 
     void CreatePipeline()
@@ -133,19 +162,22 @@ public sealed unsafe class Gpu : IDisposable
             _vs = p;
         }
         finally { Com.Release(ref code); }
-        code = Compile("ps", "ps_4_0");
-        try
-        {
-            Com.Check(((delegate* unmanaged[Stdcall]<nint, nint, nint, nint, nint*, int>)Com.Table(_device)[15])(_device, BlobData(code), BlobSize(code), 0, &p), "CreatePixelShader");
-            _ps = p;
-        }
-        finally { Com.Release(ref code); }
+        _ps = PixelShader("ps");
+        _psSmall = PixelShader("small");
 
         var b = new BufferDesc { Bytes = (uint)sizeof(Part), Bind = 4 }; // constant buffer
         Com.Check(((delegate* unmanaged[Stdcall]<nint, BufferDesc*, void*, nint*, int>)Com.Table(_device)[3])(_device, &b, null, &p), "CreateBuffer");
         _constants = p;
         _sharp = Sampler(0);     // nearest pixel
         _smooth = Sampler(0x15); // linear
+    }
+
+    nint PixelShader(string entry)
+    {
+        nint p, code = Compile(entry, "ps_4_0");
+        try { Com.Check(((delegate* unmanaged[Stdcall]<nint, nint, nint, nint, nint*, int>)Com.Table(_device)[15])(_device, BlobData(code), BlobSize(code), 0, &p), "CreatePixelShader"); }
+        finally { Com.Release(ref code); }
+        return p;
     }
 
     nint Sampler(uint filter)
@@ -223,6 +255,24 @@ public sealed unsafe class Gpu : IDisposable
     // cannot be seen right now (locked PC, screen off).
     public bool Draw(in View v)
     {
+        // Whole-number zoom: nearest pixel keeps text sharp. In between: smooth.
+        var sampler = Math.Abs(v.Zoom - Math.Round(v.Zoom)) < 0.001 ? _sharp : _smooth;
+        Render(v, _target, 1, _ps, sampler);
+        var hr = Present(_swap, 1);
+        Com.Check(hr, "Present"); // the graphics card was removed or reset
+        if (_mirror != 0)
+        {
+            Render(v, _mirrorTarget, _mirrorScale, _psSmall, _smooth);
+            Present(_mirror, 0); // does not wait: the extra screen sets the pace
+        }
+        const int occluded = 0x087A0001;
+        return hr != occluded;
+    }
+
+    static int Present(nint swap, uint interval) => ((delegate* unmanaged[Stdcall]<nint, uint, uint, int>)Com.Table(swap)[8])(swap, interval, 0);
+
+    void Render(in View v, nint target, float scale, nint shader, nint sampler)
+    {
         var c = _context;
         var t = Com.Table(c);
         var part = new Part
@@ -233,27 +283,20 @@ public sealed unsafe class Gpu : IDisposable
         ((delegate* unmanaged[Stdcall]<nint, nint, uint, void*, void*, uint, uint, void>)t[48])(c, _constants, 0, null, &part, 0, 0);
 
         var black = stackalloc float[4] { 0, 0, 0, 1 };
-        nint target = _target, constants = _constants, pic = _frozenView != 0 ? _frozenView : _pictureView;
-        // Whole-number zoom: nearest pixel keeps text sharp. In between: smooth.
-        var sampler = Math.Abs(v.Zoom - Math.Round(v.Zoom)) < 0.001 ? _sharp : _smooth;
-        var vp = new Viewport { X = v.DstX, Y = v.DstY, W = v.DstW, H = v.DstH, Far = 1 };
+        nint constants = _constants, pic = _frozenView != 0 ? _frozenView : _pictureView;
+        var vp = new Viewport { X = v.DstX / scale, Y = v.DstY / scale, W = v.DstW / scale, H = v.DstH / scale, Far = 1 };
 
         // A flip-model swap chain lets go of the target at every Present, so it is set each time.
         ((delegate* unmanaged[Stdcall]<nint, uint, nint*, nint, void>)t[33])(c, 1, &target, 0);
-        ((delegate* unmanaged[Stdcall]<nint, nint, float*, void>)t[50])(c, _target, black);
+        ((delegate* unmanaged[Stdcall]<nint, nint, float*, void>)t[50])(c, target, black);
         ((delegate* unmanaged[Stdcall]<nint, uint, Viewport*, void>)t[44])(c, 1, &vp);
         ((delegate* unmanaged[Stdcall]<nint, int, void>)t[24])(c, 4); // triangle list
         ((delegate* unmanaged[Stdcall]<nint, nint, nint*, uint, void>)t[11])(c, _vs, null, 0);
         ((delegate* unmanaged[Stdcall]<nint, uint, uint, nint*, void>)t[7])(c, 0, 1, &constants);
-        ((delegate* unmanaged[Stdcall]<nint, nint, nint*, uint, void>)t[9])(c, _ps, null, 0);
+        ((delegate* unmanaged[Stdcall]<nint, nint, nint*, uint, void>)t[9])(c, shader, null, 0);
         ((delegate* unmanaged[Stdcall]<nint, uint, uint, nint*, void>)t[8])(c, 0, 1, &pic);
         ((delegate* unmanaged[Stdcall]<nint, uint, uint, nint*, void>)t[10])(c, 0, 1, &sampler);
         ((delegate* unmanaged[Stdcall]<nint, uint, uint, void>)t[13])(c, 3, 0);
-
-        var hr = ((delegate* unmanaged[Stdcall]<nint, uint, uint, int>)Com.Table(_swap)[8])(_swap, 1, 0);
-        Com.Check(hr, "Present"); // the graphics card was removed or reset
-        const int occluded = 0x087A0001;
-        return hr != occluded;
     }
 
     public void Dispose()
@@ -262,7 +305,8 @@ public sealed unsafe class Gpu : IDisposable
         Unfreeze();
         Com.Release(ref _pictureView); Com.Release(ref _picture);
         Com.Release(ref _sharp); Com.Release(ref _smooth); Com.Release(ref _constants);
-        Com.Release(ref _ps); Com.Release(ref _vs);
+        Com.Release(ref _ps); Com.Release(ref _psSmall); Com.Release(ref _vs);
+        Com.Release(ref _mirrorTarget); Com.Release(ref _mirror);
         Com.Release(ref _target); Com.Release(ref _swap);
         if (_context != 0) ((delegate* unmanaged[Stdcall]<nint, void>)Com.Table(_context)[111])(_context); // Flush: the window is free again
         Com.Release(ref _dxgi); Com.Release(ref _context); Com.Release(ref _device);

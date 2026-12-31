@@ -15,6 +15,7 @@ public sealed class ViewLoop
     readonly Action<Exception> _failed;
     readonly Thread _thread;
     volatile bool _stop, _paused, _hidden;
+    nint _mirror;
     double _zoom;
 
     public double Zoom { get => Volatile.Read(ref _zoom); set => Volatile.Write(ref _zoom, value); }
@@ -24,6 +25,9 @@ public sealed class ViewLoop
     public bool Paused { set => _paused = value; }
     // The window cannot be seen: keep up with the main screen, draw nothing.
     public bool Hidden { set => _hidden = value; }
+
+    // A window on the main screen that shows the same picture; 0 = none.
+    public nint Mirror { set => Volatile.Write(ref _mirror, value); }
 
     // failed is called on the view thread, after everything was let go.
     public ViewLoop(nint window, Rectangle main, Size output, double zoom, bool paused, bool hidden, bool pattern, Action<Exception> failed)
@@ -61,8 +65,15 @@ public sealed class ViewLoop
         double mouseX = _main.Width / 2.0, mouseY = _main.Height / 2.0;
         View view = default, shown = default;
         bool hasPicture = false, frozen = false, dirty = false;
+        nint mirror = 0;
         while (!_stop)
         {
+            if (Volatile.Read(ref _mirror) is var wanted && wanted != mirror)
+            {
+                gpu.SetMirror(mirror = wanted);
+                dirty = true;
+            }
+
             // Before the next frame is fetched: what stays is what was seen last.
             if (_paused != frozen)
             {

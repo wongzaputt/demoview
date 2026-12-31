@@ -17,11 +17,15 @@ public sealed class TrayApp : ApplicationContext
     readonly System.Windows.Forms.Timer _restart = new();
     readonly System.Windows.Forms.Timer _mouse = new() { Interval = 200 };
     readonly System.Windows.Forms.Timer _quitOnce = new() { Interval = 2000 };
-    readonly ToolStripMenuItem _hideItem, _pauseItem, _lockItem;
+    readonly ToolStripMenuItem _hideItem, _pauseItem, _lockItem, _mirrorItem;
+    readonly ToolStripMenuItem _opacityItem = new("ความทึบของหน้าต่างตัวอย่าง");
+    int _opacity = 100; // per cent
     readonly Icon _live = TrayIcon(Color.FromArgb(60, 170, 255)), _pausedIcon = TrayIcon(Color.FromArgb(255, 150, 40)), _hiddenIcon = TrayIcon(Color.Gray);
     readonly List<string> _taken;
     HelpForm? _help;
+    MirrorForm? _mirror;
     Rectangle _main;
+    Size _output = new(1920, 1080);
     string _state = "";
     bool _hidden, _paused, _lock = true, _mouseKept;
     Size? _preview;
@@ -42,6 +46,9 @@ public sealed class TrayApp : ApplicationContext
         _hideItem = new("ซ่อนภาพบนจอเสริม", null, (_, _) => ToggleHidden()) { ShortcutKeyDisplayString = "Ctrl+Alt+H" };
         _pauseItem = new("หยุดภาพชั่วคราว", null, (_, _) => TogglePaused()) { ShortcutKeyDisplayString = "Ctrl+Alt+P" };
         _lockItem = new("ล็อกเมาส์ไว้ในจอหลัก", null, (_, _) => ToggleLock()) { ShortcutKeyDisplayString = "Ctrl+Alt+L" };
+        _mirrorItem = new("แสดงตัวอย่างจอเสริมบนจอหลัก", null, (_, _) => ToggleMirror());
+        foreach (var percent in new[] { 100, 90, 80, 70, 60, 50, 40 })
+            _opacityItem.DropDownItems.Add(new ToolStripMenuItem(percent + "%" + (percent == 100 ? " (ทึบ)" : percent == 40 ? " (จางที่สุด)" : ""), null, (_, _) => SetOpacity(percent)) { Tag = percent });
         BuildMenu();
         _taken = AddKeys();
         _mouse.Tick += (_, _) => KeepMouse();
@@ -62,7 +69,7 @@ public sealed class TrayApp : ApplicationContext
         var menu = new ContextMenuStrip();
         menu.Items.Add(_status);
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.AddRange(new ToolStripItem[] { _hideItem, _pauseItem, _lockItem });
+        menu.Items.AddRange(new ToolStripItem[] { _hideItem, _pauseItem, _lockItem, _mirrorItem, _opacityItem });
         menu.Items.Add(new ToolStripSeparator());
         foreach (var z in ViewMath.ZoomSteps)
         {
@@ -130,6 +137,39 @@ public sealed class TrayApp : ApplicationContext
         ShowState();
     }
 
+    // What the audience sees, small, on the main screen. It is never in the
+    // picture itself: if Windows cannot leave it out, it is not shown.
+    void ToggleMirror()
+    {
+        if (_mirror == null)
+        {
+            _mirror = new MirrorForm(_icon.Icon!);
+            _mirror.VisibleChanged += (_, _) => { if (!_closing) ShowState(); };
+        }
+        if (_mirror.Visible) _mirror.Hide();
+        else if (_mirror.LeftOut) _mirror.Show();
+        else Balloon("Windows เครื่องนี้กันหน้าต่างตัวอย่างออกจากจอเสริมไม่ได้ จึงไม่เปิดให้");
+    }
+
+    void SetOpacity(int percent)
+    {
+        _opacity = percent;
+        UpdateMirror();
+    }
+
+    void UpdateMirror()
+    {
+        foreach (ToolStripMenuItem i in _opacityItem.DropDownItems) i.Checked = (int)i.Tag! == _opacity;
+        _opacityItem.Enabled = _preview == null;
+        _mirrorItem.Enabled = _preview == null; // the preview shows the same already
+        _mirrorItem.Checked = _mirror?.Visible == true;
+        if (_mirror == null) return;
+        _mirror.Opacity = _opacity / 100.0;
+        var live = _mirror.Visible && !_hidden && _loop != null && _preview == null;
+        _mirror.ShowPicture(live, _output, _hidden ? "ซ่อนอยู่ ผู้ชมเห็นหน้าจอที่อยู่ข้างหลัง" : "ยังไม่ได้แสดงบนจอเสริม", _hidden ? "ซ่อนอยู่" : _paused ? "หยุดภาพอยู่" : live ? "แสดงสด" : "รอจอเสริม");
+        if (_loop != null) _loop.Mirror = live ? _mirror.Picture : 0;
+    }
+
     void ToggleLock()
     {
         _lock = !_lock;
@@ -187,6 +227,7 @@ public sealed class TrayApp : ApplicationContext
         }
 
         var output = _preview is { } size ? new Rectangle(Point.Empty, size) : extra!.Bounds;
+        _output = output.Size;
         Log.Write($"Start: main {main.Bounds}, extra {output}{(_preview != null ? " (preview)" : "")}, zoom {ZoomText(_zoom)}");
         var form = new OutputForm(output, _preview != null);
         form.FormClosed += (_, e) => { if (ReferenceEquals(form, _form)) Quit("window closed, " + e.CloseReason); }; // the preview's X
@@ -208,6 +249,7 @@ public sealed class TrayApp : ApplicationContext
         form?.Close();
         form?.Dispose();
         KeepMouse();
+        UpdateMirror();
     }
 
     // A changed resolution, a graphics card reset: start again. Give up only
@@ -253,6 +295,7 @@ public sealed class TrayApp : ApplicationContext
         _icon.Icon = _hidden ? _hiddenIcon : _paused ? _pausedIcon : _live;
         var tip = "DemoView — " + (_hidden ? "ซ่อนอยู่ — " : "") + (_paused ? "หยุดภาพอยู่ — " : "") + _state;
         _icon.Text = tip.Length > 120 ? tip[..120] : tip;
+        UpdateMirror();
     }
 
     void Balloon(string text) => _icon.ShowBalloonTip(5000, "DemoView", text, ToolTipIcon.Info);
@@ -266,6 +309,7 @@ public sealed class TrayApp : ApplicationContext
         _help?.Close();
         SystemEvents.DisplaySettingsChanged -= OnDisplayChanged;
         StopView();
+        _mirror?.Dispose();
         _keys.Dispose();
         _icon.Visible = false;
         _icon.Dispose();
