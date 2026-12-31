@@ -6,13 +6,11 @@ public static class Recording
 {
     public const int PicturesPerSecond = 30, SoundRate = 48000;
 
-    // The size of the video: the extra screen's shape, at most 1920x1080 and
-    // never enlarged. Even numbers, which the video format asks for.
-    public static Size VideoSize(Size screen)
-    {
-        var k = Math.Min(1, Math.Min(1920.0 / screen.Width, 1080.0 / screen.Height));
-        return new Size(Math.Max(2, (int)Math.Round(screen.Width * k / 2) * 2), Math.Max(2, (int)Math.Round(screen.Height * k / 2) * 2));
-    }
+    // Always full HD, as video sites want it. Another shape gets black borders.
+    public static readonly Size VideoSize = new(1920, 1080);
+
+    // How many pixels of the picture become one of the video.
+    public static double Scale(Size picture) => Math.Max((double)picture.Width / VideoSize.Width, (double)picture.Height / VideoSize.Height);
 
     // Picture number to time, in 100 ns, without adding up rounding errors.
     public static long TimeOf(long picture) => picture * 10_000_000 / PicturesPerSecond;

@@ -56,10 +56,10 @@ public sealed unsafe partial class Gpu
     public void Record(in View v, in Marks marks, long number, bool black)
     {
         if (_free.Count == 0) return; // the graphics card is busy: one picture less
-        var scale = Math.Max((float)_width / _video.Width, (float)_height / _video.Height);
+        var scale = (float)Recording.Scale(new Size(_width, _height));
         if (black) Clear(_smallTarget);
-        else if (scale > 1.001 || v.Zoom < 0.999) Render(v, marks, _smallTarget, scale, _psSmall, _smooth, (_video.Width - _width / scale) / 2, (_video.Height - _height / scale) / 2);
-        else Render(v, marks, _smallTarget, 1, _ps, SamplerFor(v));
+        else if (Math.Abs(scale - 1) < 0.001 && v.Zoom > 0.999) Render(v, marks, _smallTarget, 1, _ps, SamplerFor(v));
+        else Render(v, marks, _smallTarget, scale, scale / v.Zoom > 1 ? _psSmall : _ps, _smooth, (_video.Width - _width / scale) / 2, (_video.Height - _height / scale) / 2);
 
         var whole = new Part { UW = 1, VH = 1 };
         Paint(whole, _lightTarget, new Viewport { W = _video.Width, H = _video.Height, Far = 1 }, _psLight, _smooth, _smallView);

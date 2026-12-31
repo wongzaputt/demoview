@@ -42,11 +42,18 @@ public sealed class ViewLoop
     // A window on the main screen that shows the same picture; 0 = none.
     public nint Mirror { set => Volatile.Write(ref _mirror, value); }
 
-    // Only this window is shown; 0 = the whole main screen, NoWindow = black.
+    // Only this window is shown; 0 = the whole main screen, NoWindow = black,
+    // ActiveWindow = the one being worked in, always another one.
     public nint Window { set => Volatile.Write(ref _only, value); }
-    public const nint NoWindow = -1;
+    public const nint NoWindow = -1, ActiveWindow = -2;
+
+    // Something it called does not come back (Windows, a driver, an antivirus
+    // program in between): it is to be given up, and another one started.
+    public bool Stuck => _thread.IsAlive && Stopwatch.GetElapsedTime(Volatile.Read(ref _turn)).TotalSeconds > 5;
+    long _turn = Stopwatch.GetTimestamp();
 
     // gone: the shown window was closed or cannot be shown; also on the view thread.
+    // window: 0 = on no screen, only for a recording.
     // failed is called on the view thread, after everything was let go.
     public ViewLoop(nint window, Rectangle main, Size output, double zoom, Motion motion, MarkStyle marks, bool paused, bool hidden, bool pattern, nint only, Action<nint> gone, Action<Exception> failed)
     {
@@ -60,7 +67,7 @@ public sealed class ViewLoop
     public void Stop()
     {
         _stop = true;
-        if (!_thread.Join(3000)) Log.Write("The view thread did not stop in time");
+        if (!_thread.Join(Stuck ? 0 : 3000)) Log.Write("The view thread did not stop in time");
     }
 
     void Run()
@@ -91,13 +98,7 @@ public sealed class ViewLoop
         else if (only == NoWindow) source = new BlankSource(gpu, _output);
         else
         {
-            try { source = new WindowSource(gpu, only, _main.Size); }
-            catch (System.Runtime.InteropServices.COMException e)
-            {
-                Log.Write("The window cannot be shown: " + e.Message);
-                _gone(only);
-                source = new BlankSource(gpu, _output);
-            }
+            source = new WindowSource(gpu, only, _main.Size);
         }
         // Until the first frame: never what was there before.
         gpu.BlackPicture();
@@ -117,8 +118,13 @@ public sealed class ViewLoop
         var clicks = new Clicks();
         Gpu.Marks marks = default, shownMarks = default;
         var held = Native.MouseButtons();
+        // For ActiveWindow: the one shown now, and since when the last picture is
+        // kept until the next one has sent its first.
+        nint active = 0;
+        long looked = 0, holding = 0, failed = 0;
         while (!_stop)
         {
+            Volatile.Write(ref _turn, Stopwatch.GetTimestamp());
             if (Volatile.Read(ref _mirror) is var wanted && wanted != mirror)
             {
                 gpu.SetMirror(mirror = wanted);
@@ -131,7 +137,32 @@ public sealed class ViewLoop
                 gpu.SetRecording(recorder?.Size ?? default);
             }
 
-            if (Volatile.Read(ref _only) is var window && (source == null || window != only))
+            var window = Volatile.Read(ref _only);
+            var following = window == ActiveWindow;
+            if (following)
+            {
+                if (Stopwatch.GetElapsedTime(looked).TotalMilliseconds > 60)
+                {
+                    looked = Stopwatch.GetTimestamp();
+                    var next = AppWindows.Active();
+                    if (next == 0 && active == 0) next = AppWindows.InFront(); // begun from the tray menu
+                    // None: the last one stays.
+                    if (next != 0 && next != active) (active, failed) = (next, 0);
+                    // One that could not be captured is tried again now and then.
+                    else if (next != 0 && failed != 0 && Stopwatch.GetElapsedTime(failed).TotalSeconds > 2)
+                    {
+                        source?.Dispose();
+                        (source, failed) = (null, 0);
+                    }
+                }
+                window = active == 0 ? NoWindow : active;
+            }
+            if (following && !frozen && source is WindowSource { Ready: true } && window != only)
+            {
+                gpu.Freeze();
+                (frozen, holding) = (true, Stopwatch.GetTimestamp());
+            }
+            if (source == null || window != only)
             {
                 var asked = Stopwatch.GetTimestamp();
                 if (source != null && !frozen)
@@ -150,7 +181,8 @@ public sealed class ViewLoop
             }
 
             // Before the next frame is fetched: what stays is what was seen last.
-            if (_paused != frozen)
+            if (holding != 0 && (source is WindowSource { Ready: true } || Stopwatch.GetElapsedTime(holding).TotalSeconds > 1)) holding = 0;
+            if ((_paused || holding != 0) != frozen)
             {
                 frozen = !frozen;
                 if (frozen) gpu.Freeze(); else gpu.Unfreeze();
@@ -162,9 +194,16 @@ public sealed class ViewLoop
 
             var fresh = false;
             try { fresh = source.Update(); }
-            catch (WindowGoneException)
+            catch (WindowGoneException e)
             {
-                Log.Write("The shown window was closed: black");
+                Log.Write(e.Message + ": black");
+                if (following && !frozen)
+                {
+                    // Another one becomes active in a moment, no need for a black picture between.
+                    gpu.Freeze();
+                    (frozen, holding) = (true, Stopwatch.GetTimestamp());
+                }
+                failed = Stopwatch.GetTimestamp();
                 source.Dispose();
                 source = new BlankSource(gpu, _output);
                 gpu.BlackPicture();
@@ -185,7 +224,9 @@ public sealed class ViewLoop
                 clicks.Clear();
             }
             // A small window is enlarged to fill the screen; zoom counts from there.
-            var zoom = Zoom * (only == 0 ? 1 : Math.Max(1, ViewMath.Fit(size.Width, size.Height, _output.Width, _output.Height)));
+            // In a video a large one is made smaller too: 1x is all of it.
+            var fit = ViewMath.Fit(size.Width, size.Height, _output.Width, _output.Height);
+            var zoom = Zoom * (only == 0 ? 1 : _window == 0 ? fit : Math.Max(1, fit));
 
             // A long wait (locked PC) must not count as one long step.
             var now = Stopwatch.GetTimestamp();
@@ -219,6 +260,7 @@ public sealed class ViewLoop
                 (shown, shownMarks) = (view, marks);
                 dirty = !gpu.Draw(view, marks); // not visible right now: try again
                 if (dirty) Thread.Sleep(100);
+                else if (_window == 0) WaitForRefresh(); // no screen sets the pace
             }
             else WaitForRefresh();
         }

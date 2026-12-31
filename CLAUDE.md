@@ -90,6 +90,16 @@ only one runs at a time and it locks its files.
 - Captured frames must be closed (`WinRt.CloseAndRelease`): the pool has only two.
 - Keep-awake belongs to the thread that asks for it: always from the UI thread.
 - Hotkeys: Ctrl+Alt+Q belongs to NgernKao, another program of the owner. Do not use it: quit is Ctrl+Alt+X, twice within 2 s (owner, 31 Dec 2026).
+- `_film` is a second view loop on no screen (window 0), for the video alone: one window, or the main
+  screen while there is no extra one. The audience's `_loop` knows nothing of it. The recorder gets its
+  pictures from one of the two, the mirror too. It begins at 1x (everything) with a zoom of its own that is
+  not remembered, and ends with the recording. Ctrl+Alt+F10 follows the active window (owner's wish); the
+  last picture stays until the next window has sent one. No active one (desktop, taskbar): the last stays.
+- Windows' capture calls can wait for ever. Seen on 31 Dec 2026: closing the capture of a tip that was there
+  for 0.1 s, about one in a hundred, stopped the video for good. So captures of windows are opened and all
+  are ended on threads of their own (`CaptureSession.Open`, `Dispose`), never on a view thread.
+- A view thread that does not turn for 5 s is given up and replaced (`ViewLoop.Stuck`, `LookForStuck`).
+- The video is always 1920x1080, with black borders (owner's wish, for YouTube).
 - Paused must never show the live screen: a restart while paused shows black until Ctrl+Alt+P.
 - One window chosen: nothing else may ever reach the extra screen. Closed or not to be captured:
   black, never back to the whole screen by itself. Every change goes black first, then prepares.
@@ -165,12 +175,21 @@ more extra screens.**
 
 0.8.0 was released as v0.8.0 on 31 Dec 2026.
 
-0.9.0, not released: recording. Measured in finished files, with a flashing window and a simulated
+0.9.0, released as v0.9.0 on 31 Dec 2026: recording. Measured in finished files, with a flashing window and a simulated
 microphone whose clock was wrong by 0.1%: picture and sound within 30 ms, also after 8 minutes. Also checked: the real
 microphone (its times fit within 1 ms), microphone lost and back, extra screen lost, hidden, paused, killed
 half way (the file opens, about 1 s lost), stopped at once, quit while recording, the encoder without the
 graphics card, colours. Drawing stays at 120 pictures a second. **Not tested:** a full disk, sleep while
 recording, editing programs. The owner tried it: works well.
+
+0.10.0, not released: without an extra screen the main screen can be recorded, no preview needed; and
+the active window alone (Ctrl+Alt+F10), always as 1920x1080. Checked in finished
+files, with the extra screen and with its window taken away inside the program: a test window smaller, wider
+and equal to the video, covered, with a dialog, zoomed, paused, hidden, closed; the whole main screen too.
+The owner's first try stopped for good at a file dialog of a video editor (see the rule about capture calls).
+After that: 230 tips, a real file dialog, switching between two programs, switching while paused, a view
+thread made stuck on purpose. For about 0.2 s a dialog that just opened is black. **Not tested:** a PC with
+no extra screen at all. The owner has opened the repaired one, but has not said yet how the active window went.
 
 `.github/workflows/build.yml` checks and builds every push to main and every pull request. To
 release: set `DvVersion` in `Directory.Build.props`, commit, then push the tag `v` + that version;
@@ -181,7 +200,7 @@ without a message, look at `CaptureSession.cs` first, and at the last log line.
 
 ## Next
 
-Phases 2 and 3 and recording are done. Nothing is agreed after them. Left out of recording on purpose: the sound of
+Phases 2 and 3 and recording are done. The owner tries 0.10.0 next. Nothing is agreed after it. Left out of recording on purpose: the sound of
 programs, a camera, cutting.
 
 Start a phase only after the owner has tried the one before it on real screens.

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using DemoView.Interop;
 
@@ -21,6 +22,8 @@ public sealed unsafe class CaptureSession : IDisposable
     [StructLayout(LayoutKind.Sequential)] struct Size32 { public int W, H; }
 
     nint _item, _pool, _session;
+    readonly long _born = Stopwatch.GetTimestamp();
+    int _ended;
 
     // At the start. A window may change it: see Next.
     public Size Size { get; private set; }
@@ -29,13 +32,28 @@ public sealed unsafe class CaptureSession : IDisposable
     public Size Room { get; private set; }
 
     // monitor or window, the other is 0.
-    public CaptureSession(Gpu gpu, nint monitor, nint window, Size room = default)
+    public CaptureSession(Gpu gpu, nint monitor, nint window, Size room = default) : this(gpu.DxgiDevice, monitor, window, room) { }
+
+    CaptureSession(nint dxgi, nint monitor, nint window, Size room)
     {
-        try { Start(gpu, monitor, window, room); }
-        catch { Dispose(); throw; }
+        try { Start(dxgi, monitor, window, room); }
+        catch { Close(); throw; }
     }
 
-    void Start(Gpu gpu, nint monitor, nint window, Size room)
+    // A window's capture, begun on a thread of its own: Windows may let the
+    // caller wait, and the picture must go on.
+    public static Task<CaptureSession> Open(Gpu gpu, nint window, Size room)
+    {
+        var dxgi = gpu.DxgiDevice;
+        Marshal.AddRef(dxgi); // the Gpu may be gone before this is done
+        return Task.Factory.StartNew(() =>
+        {
+            try { return new CaptureSession(dxgi, 0, window, room); }
+            finally { Marshal.Release(dxgi); }
+        }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+    }
+
+    void Start(nint dxgi, nint monitor, nint window, Size room)
     {
         WinRt.Init();
         nint interop = 0, inspectable = 0, device = 0, statics = 0, p;
@@ -52,7 +70,7 @@ public sealed unsafe class CaptureSession : IDisposable
             Room = new Size(Math.Max(Math.Max(1, size.W), room.Width), Math.Max(Math.Max(1, size.H), room.Height));
             size = new Size32 { W = Room.Width, H = Room.Height };
 
-            Com.Check(CreateDirect3D11DeviceFromDXGIDevice(gpu.DxgiDevice, &p), "CreateDirect3D11DeviceFromDXGIDevice");
+            Com.Check(CreateDirect3D11DeviceFromDXGIDevice(dxgi, &p), "CreateDirect3D11DeviceFromDXGIDevice");
             inspectable = p;
             device = Com.Query(inspectable, IID_Direct3DDevice);
 
@@ -121,7 +139,23 @@ public sealed unsafe class CaptureSession : IDisposable
         finally { WinRt.CloseAndRelease(ref newest); }
     }
 
+    // Ending a capture can wait in Windows for ever. Seen with windows that are
+    // there for a moment, such as tips: about one in a hundred. So it is done on
+    // a thread of its own, which may stay stuck, and not right after the start.
     public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _ended, 1) != 0) return;
+        var end = new Thread(() =>
+        {
+            WinRt.Init();
+            var wait = 1000 - Stopwatch.GetElapsedTime(_born).TotalMilliseconds;
+            if (wait > 0) Thread.Sleep((int)wait);
+            Close();
+        }) { IsBackground = true, Name = "end capture" };
+        end.Start();
+    }
+
+    void Close()
     {
         WinRt.CloseAndRelease(ref _session);
         WinRt.CloseAndRelease(ref _pool);

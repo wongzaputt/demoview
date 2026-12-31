@@ -12,15 +12,28 @@ public sealed class WindowSource : IFrameSource
     // A captured window: its last picture, kept because the others change too.
     sealed class Layer(Gpu gpu, nint window, Size room) : IDisposable
     {
-        CaptureSession _capture = new(gpu, 0, window, room);
+        Task<CaptureSession>? _opening = CaptureSession.Open(gpu, window, room);
+        readonly long _asked = Stopwatch.GetTimestamp();
+        CaptureSession? _capture;
         nint _picture;
         Size _size;
 
         public nint Window => window;
         public Rectangle Bounds;
+        public bool Ready => _picture != 0;
+        public bool Late => _picture == 0 && Stopwatch.GetElapsedTime(_asked).TotalSeconds > 5;
 
+        // COMException: the window cannot be captured.
         public bool Update()
         {
+            if (_opening is { IsCompleted: true } done)
+            {
+                _opening = null;
+                var opened = done.GetAwaiter().GetResult();
+                _capture?.Dispose();
+                _capture = opened;
+            }
+            if (_capture == null) return false;
             var tooSmall = false;
             var fresh = _capture.Next((texture, size) =>
             {
@@ -35,12 +48,7 @@ public sealed class WindowSource : IFrameSource
                 }
                 gpu.CopyPart(_picture, 0, 0, texture, size);
             });
-            if (tooSmall)
-            {
-                var room = _capture.Room * 2;
-                _capture.Dispose();
-                _capture = new CaptureSession(gpu, 0, window, room);
-            }
+            if (tooSmall && _opening == null) _opening = CaptureSession.Open(gpu, window, _capture.Room * 2);
             return fresh;
         }
 
@@ -51,7 +59,8 @@ public sealed class WindowSource : IFrameSource
 
         public void Dispose()
         {
-            _capture.Dispose();
+            _capture?.Dispose();
+            _opening?.ContinueWith(t => { if (t.IsCompletedSuccessfully) t.Result.Dispose(); else _ = t.Exception; }, TaskScheduler.Default);
             Com.Release(ref _picture);
         }
     }
@@ -67,6 +76,9 @@ public sealed class WindowSource : IFrameSource
     bool _covered = true;
 
     public Rectangle Area { get; private set; }
+
+    // The window is in the picture.
+    public bool Ready { get; private set; }
 
     // Not when another window lies over this one: what the presenter does there
     // is nothing for the audience.
@@ -86,7 +98,7 @@ public sealed class WindowSource : IFrameSource
 
     public bool Update()
     {
-        if (!AppWindows.Exists(_window)) throw new WindowGoneException();
+        if (!AppWindows.Exists(_window)) throw new WindowGoneException("was closed");
         if (AppWindows.Minimized(_window)) return false; // the last picture stays
         var changed = false;
         if (Stopwatch.GetElapsedTime(_looked).TotalMilliseconds > 30)
@@ -94,14 +106,24 @@ public sealed class WindowSource : IFrameSource
             _looked = Stopwatch.GetTimestamp();
             changed = LookForOthers();
         }
-        foreach (var layer in _layers)
+        foreach (var layer in _layers.ToArray())
         {
-            changed |= layer.Update();
+            try { changed |= layer.Update(); }
+            catch (COMException e) when (layer != _layers[0]) // gone already, or not to be captured
+            {
+                Log.Write("A window of the shown one cannot be captured: " + e.Message);
+                _refused.Add(layer.Window);
+                _layers.Remove(layer);
+                layer.Dispose();
+                continue;
+            }
+            catch (COMException e) { throw new WindowGoneException("cannot be captured: " + e.Message); }
             var bounds = AppWindows.Bounds(layer.Window);
             if (bounds.Width < 1 || bounds == layer.Bounds) continue;
             layer.Bounds = bounds;
             changed = true;
         }
+        if (_layers[0].Late) throw new WindowGoneException("sends no picture");
         if (changed) Compose();
         return changed;
     }
@@ -122,8 +144,7 @@ public sealed class WindowSource : IFrameSource
         {
             if (!before.Remove(h, out var layer))
             {
-                try { layer = new Layer(_gpu, h, default) { Bounds = AppWindows.Bounds(h) }; }
-                catch (COMException) { _refused.Add(h); continue; } // gone already, or not to be captured
+                layer = new Layer(_gpu, h, default) { Bounds = AppWindows.Bounds(h) };
             }
             _layers.Add(layer);
         }
@@ -143,6 +164,7 @@ public sealed class WindowSource : IFrameSource
         if (!covered || !_covered) _gpu.BlackPicture();
         _covered = covered;
         foreach (var layer in _layers) layer.Draw(area);
+        Ready = _layers[0].Ready;
     }
 
     public void Dispose()
@@ -152,4 +174,4 @@ public sealed class WindowSource : IFrameSource
     }
 }
 
-public sealed class WindowGoneException() : Exception("The window was closed");
+public sealed class WindowGoneException(string why) : Exception("The shown window " + why);

@@ -158,10 +158,10 @@ Equal((32.0, 64.0, 32.0), (MarkStyle.Radius(1080, 1), MarkStyle.Radius(1080, 4),
 Equal((0, 2), (Settings.FromJson("{\"MarkColor\": 9}").MarkColor, Settings.FromJson("{\"MarkColor\": 2}").MarkColor), "ring: colour is corrected");
 
 // ---- recording ----
-Equal(new System.Drawing.Size(1920, 1080), Recording.VideoSize(new(1920, 1080)), "video: full HD stays");
-Equal(new System.Drawing.Size(1920, 804), Recording.VideoSize(new(3440, 1440)), "video: wide");
-Equal(new System.Drawing.Size(1366, 768), Recording.VideoSize(new(1366, 768)), "video: never enlarged");
-Equal(new System.Drawing.Size(608, 1080), Recording.VideoSize(new(1080, 1920)), "video: upright");
+Equal(1.0, Recording.Scale(new(1920, 1080)), "video: full HD stays");
+Equal(3440 / 1920.0, Recording.Scale(new(3440, 1440)), "video: wide");
+Equal(1366 / 1920.0, Recording.Scale(new(1366, 768)), "video: enlarged");
+Equal(1920 / 1080.0, Recording.Scale(new(1080, 1920)), "video: upright");
 for (var i = 0L; i < 200000; i += 997) Equal(i, Recording.PictureAt(Recording.TimeOf(i) + 1), "video: picture number and time");
 var sound = new short[480];
 for (var i = 0; i < 480; i++) sound[i] = (short)(i * 10);

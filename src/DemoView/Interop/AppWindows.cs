@@ -15,7 +15,9 @@ public static unsafe class AppWindows
     [DllImport("user32.dll")] static extern int GetWindowLongW(nint h, int index);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(nint h, out uint process);
     [DllImport("user32.dll")] static extern int GetWindowTextW(nint h, char* text, int size);
+    [DllImport("user32.dll")] static extern int GetWindowTextLengthW(nint h);
     [DllImport("user32.dll")] static extern nint GetShellWindow();
+    [DllImport("user32.dll")] static extern nint GetForegroundWindow();
     [DllImport("user32.dll")] static extern nint WindowFromPoint(Native.POINT p);
     [DllImport("user32.dll")] static extern nint GetAncestor(nint h, uint which);
     [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(nint h, uint what, void* value, int size);
@@ -35,20 +37,48 @@ public static unsafe class AppWindows
         try { EnumWindows(&Add, GCHandle.ToIntPtr(handle)); }
         finally { handle.Free(); }
 
-        const uint owner = 4;
-        const int exStyle = -20, toolWindow = 0x80;
         var all = new List<(nint, string)>();
         var text = stackalloc char[256];
         foreach (var h in found)
         {
-            if (!IsWindowVisible(h) || IsIconic(h) || h == GetShellWindow() || GetWindow(h, owner) != 0) continue;
-            if ((GetWindowLongW(h, exStyle) & toolWindow) != 0 || Cloaked(h)) continue;
-            GetWindowThreadProcessId(h, out var process);
-            if (process == Environment.ProcessId) continue;
+            if (!ToChoose(h)) continue;
             var length = GetWindowTextW(h, text, 256);
             if (length > 0) all.Add((h, new string(text, 0, length)));
         }
         return all;
+    }
+
+    // A main window of another program, not the desktop or the taskbar.
+    static bool ToChoose(nint h)
+    {
+        const uint owner = 4;
+        const int exStyle = -20, toolWindow = 0x80;
+        if (!IsWindowVisible(h) || IsIconic(h) || h == GetShellWindow() || GetWindow(h, owner) != 0) return false;
+        if ((GetWindowLongW(h, exStyle) & toolWindow) != 0 || Cloaked(h)) return false;
+        GetWindowThreadProcessId(h, out var process);
+        return process != Environment.ProcessId && GetWindowTextLengthW(h) > 0;
+    }
+
+    // The window being worked in; in one of its dialogs: the window it belongs
+    // to. 0 = none to choose from (the desktop, the taskbar, this program).
+    public static nint Active()
+    {
+        const uint owner = 4;
+        var h = GetForegroundWindow();
+        for (var i = 0; i < 20 && h != 0; i++)
+        {
+            if (ToChoose(h)) return h;
+            h = GetWindow(h, owner);
+        }
+        return 0;
+    }
+
+    // The one in front, when none is active. Not one that always stays on top:
+    // that is seldom the one being worked in.
+    public static nint InFront()
+    {
+        const int exStyle = -20, onTop = 8;
+        return All().Find(w => (GetWindowLongW(w.Window, exStyle) & onTop) == 0).Window;
     }
 
     // Dialogs, menus, drop-down lists and tips of a window, front to back. Not

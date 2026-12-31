@@ -19,7 +19,7 @@ public sealed class TrayApp : ApplicationContext
     readonly System.Windows.Forms.Timer _quitOnce = new() { Interval = 2000 };
     readonly ToolStripMenuItem _hideItem, _pauseItem, _lockItem, _mirrorItem;
     readonly ToolStripMenuItem _opacityItem = new("ความทึบของหน้าต่างตัวอย่าง");
-    readonly ToolStripMenuItem _smoothItem = new("ความนุ่มของการเลื่อน"), _quietItem, _awakeItem, _screenItem = new("จอเสริมที่ใช้"), _showItem = new("แสดงอะไร"), _colorItem = new("สีของวงรอบเมาส์"), _ringItem, _clicksItem, _quitItem, _recordItem, _microphoneItem = new("ไมโครโฟน");
+    readonly ToolStripMenuItem _smoothItem = new("ความนุ่มของการเลื่อน"), _quietItem, _awakeItem, _screenItem = new("จอเสริมที่ใช้"), _showItem = new("แสดงอะไร"), _colorItem = new("สีของวงรอบเมาส์"), _ringItem, _clicksItem, _quitItem, _recordItem, _recordWindowItem, _microphoneItem = new("ไมโครโฟน");
     nint _only; // the window that is shown; 0 = the whole main screen
     int _opacity; // per cent
     readonly Icon _live = TrayIcon(Color.FromArgb(60, 170, 255)), _pausedIcon = TrayIcon(Color.FromArgb(255, 150, 40)), _hiddenIcon = TrayIcon(Color.Gray);
@@ -31,7 +31,15 @@ public sealed class TrayApp : ApplicationContext
     KeysForm? _keysForm;
     Recorder? _recorder; // until its file is finished
     bool _finishing;
-    readonly System.Windows.Forms.Timer _clock = new() { Interval = 1000 };
+    // A picture for the video alone, on no screen: one window, or the main
+    // screen while there is no extra one. The audience's picture stays as it is.
+    ViewLoop? _film;
+    bool _filming;
+    nint _filmed; // as _only
+    double _filmZoom;
+    int _filmFailures;
+    long _filmStartedAt;
+    readonly System.Windows.Forms.Timer _clock = new() { Interval = 1000 }, _watch = new() { Interval = 1000 };
     MirrorForm? _mirror;
     Rectangle _main;
     Size _output = new(1920, 1080);
@@ -66,6 +74,9 @@ public sealed class TrayApp : ApplicationContext
         foreach (var (name, color) in new[] { ("เหลือง", 0), ("แดง", 1), ("เขียว", 2), ("ฟ้า", 3) })
             _colorItem.DropDownItems.Add(new ToolStripMenuItem(name, null, (_, _) => SetMarks(_settings with { MarkColor = color })) { Tag = color });
         _recordItem = new("บันทึกวิดีโอ", null, (_, _) => ToggleRecording());
+        _recordWindowItem = new("บันทึกหน้าต่างที่ใช้อยู่", null, (_, _) => RecordActive());
+        _watch.Tick += (_, _) => LookForStuck();
+        _watch.Start();
         _clock.Tick += (_, _) => ShowState();
         _quitItem = new("ออกจากโปรแกรม", null, (_, _) => Quit("menu"));
         _awakeItem = new("กันเครื่องหลับระหว่างแสดง", null, (_, _) => ToggleAwake());
@@ -112,7 +123,7 @@ public sealed class TrayApp : ApplicationContext
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.AddRange(new ToolStripItem[] { _screenItem, _awakeItem });
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.AddRange(new ToolStripItem[] { _recordItem, _microphoneItem, new ToolStripMenuItem("เปิดโฟลเดอร์วิดีโอ", null, (_, _) => OpenVideos()) });
+        menu.Items.AddRange(new ToolStripItem[] { _recordItem, _recordWindowItem, _microphoneItem, new ToolStripMenuItem("เปิดโฟลเดอร์วิดีโอ", null, (_, _) => OpenVideos()) });
         _microphoneItem.DropDownItems.Add("…");
         _screenItem.DropDownItems.Add("…"); // so that it has an arrow; filled when the menu opens
         menu.Opening += (_, _) => { ListScreens(); ListWindows(); ListMicrophones(); ShowZoom(); _keys.Retry(); };
@@ -138,11 +149,25 @@ public sealed class TrayApp : ApplicationContext
         _keys.Add(Shortcuts.Quit, QuitKey);
         _keys.Add(Shortcuts.Ring, ToggleRing);
         _keys.Add(Shortcuts.Record, ToggleRecording);
+        _keys.Add(Shortcuts.RecordWindow, RecordActive);
     }
 
     static string ZoomText(double z) => z == ViewMath.Whole ? "whole" : z.ToString("0.##", CultureInfo.InvariantCulture) + "x";
 
     void SetZoom(double zoom)
+    {
+        SetFilmZoom(zoom);
+        if (_loop == null && _film != null) { ShowZoom(); return; } // only for this recording
+        SetViewZoom(zoom);
+    }
+
+    void SetFilmZoom(double zoom)
+    {
+        _filmZoom = zoom;
+        if (_film != null) _film.Zoom = zoom;
+    }
+
+    void SetViewZoom(double zoom)
     {
         _zoom = zoom;
         if (_loop != null) _loop.Zoom = zoom;
@@ -152,9 +177,15 @@ public sealed class TrayApp : ApplicationContext
     }
 
     // Whether seeing everything needs a smaller picture. A window: perhaps.
-    bool WholeIsSmaller => _only > 0 || ViewMath.Fit(_main.Width, _main.Height, _output.Width, _output.Height) < 0.999;
+    bool WholeIsSmaller => (_loop != null || _film == null) && (_only > 0 || ViewMath.Fit(_main.Width, _main.Height, _output.Width, _output.Height) < 0.999);
 
-    void StepZoom(int direction) => SetZoom(ViewMath.Step(_zoom, direction, WholeIsSmaller));
+    // The video has a zoom of its own: it begins with everything.
+    void StepZoom(int direction)
+    {
+        if (_film != null) SetFilmZoom(ViewMath.Step(_filmZoom, direction));
+        if (_loop == null && _film != null) ShowZoom();
+        else SetViewZoom(ViewMath.Step(_zoom, direction, WholeIsSmaller));
+    }
 
     static string VideoFolder => Environment.GetFolderPath(Environment.SpecialFolder.MyVideos) is { Length: > 0 } videos ? videos
         : Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
@@ -169,17 +200,37 @@ public sealed class TrayApp : ApplicationContext
             ShowState();
             return;
         }
-        if (_loop == null) { Balloon("ยังไม่ได้แสดงบนจอเสริม จึงยังบันทึกไม่ได้"); return; }
+        // What the audience sees, or would see: a chosen window stays the only one.
+        Record(_form == null, _only);
+    }
+
+    // The window being worked in, and the next one as soon as that is active.
+    void RecordActive()
+    {
+        if (_recorder != null) ToggleRecording();
+        else Record(true, ViewLoop.ActiveWindow);
+    }
+
+    void Record(bool film, nint window)
+    {
+        if (_restart.Enabled) return; // the screens are changing: in a moment
         var folder = VideoFolder;
         var file = Path.Combine(folder, $"DemoView {DateTime.Now.ToString("yyyy-MM-dd HH.mm.ss", CultureInfo.InvariantCulture)}.mp4");
         if (Recorder.Free(folder) < 1_000_000_000) { Balloon("ที่ว่างในดิสก์เหลือไม่ถึง 1 GB จึงไม่เริ่มบันทึก"); return; }
         var microphone = _settings.Microphone;
         Recorder? recorder = null;
-        recorder = _recorder = new Recorder(file, Recording.VideoSize(_output), microphone == "" ? null : () => new Microphone(microphone),
+        recorder = _recorder = new Recorder(file, Recording.VideoSize, microphone == "" ? null : () => new Microphone(microphone),
             (news, text) => _ui.BeginInvoke(() => { if (ReferenceEquals(recorder, _recorder)) OnRecorder(news, text); }));
-        _loop.Recorder = recorder;
+        if (film)
+        {
+            (_filming, _filmed, _filmZoom, _filmFailures) = (true, window, 1, 0);
+            StartFilm();
+        }
+        else _loop!.Recorder = recorder;
         _clock.Start();
         ShowState();
+        if (_hidden) Balloon("ซ่อนภาพอยู่ วิดีโอจึงเป็นสีดำ จนกว่าจะเลิกซ่อน");
+        else if (_paused && film) Balloon("หยุดภาพอยู่ วิดีโอจึงเป็นสีดำ จนกว่าจะเลิกหยุดภาพ");
     }
 
     void OnRecorder(Recorder.News news, string text)
@@ -192,6 +243,9 @@ public sealed class TrayApp : ApplicationContext
         _finishing = false;
         _clock.Stop();
         if (_loop != null) _loop.Recorder = null;
+        _filming = false;
+        StopFilm();
+        ShowZoom();
         ShowState();
         Balloon(news switch
         {
@@ -242,7 +296,7 @@ public sealed class TrayApp : ApplicationContext
     void SetMarks(Settings changed)
     {
         _settings = changed;
-        if (_loop != null) _loop.Marks = MarksNow;
+        foreach (var l in Loops) l.Marks = MarksNow;
         ShowMarks();
         Remember();
     }
@@ -351,7 +405,7 @@ public sealed class TrayApp : ApplicationContext
     void SetMotion(int smooth, bool quiet)
     {
         _settings = _settings with { Smooth = smooth, QuietZone = quiet };
-        if (_loop != null) _loop.Motion = MotionNow;
+        foreach (var l in Loops) l.Motion = MotionNow;
         ShowMotion();
         Remember();
     }
@@ -365,7 +419,7 @@ public sealed class TrayApp : ApplicationContext
     void ShowZoom()
     {
         if (_main.IsEmpty) return; // the screens are not known yet
-        var zoom = ViewMath.Known(_zoom, WholeIsSmaller);
+        var zoom = ViewMath.Known(_loop == null && _film != null ? _filmZoom : _zoom, WholeIsSmaller);
         foreach (var i in _zoomItems) i.Checked = Math.Abs((double)i.Tag! - zoom) < 0.001;
         _zoomItems[0].Enabled = WholeIsSmaller;
     }
@@ -374,7 +428,7 @@ public sealed class TrayApp : ApplicationContext
     {
         _hidden = !_hidden;
         if (_hidden) _form?.Hide();
-        if (_loop != null) _loop.Hidden = _hidden;
+        foreach (var l in Loops) l.Hidden = _hidden;
         if (!_hidden) _form?.Show();
         ShowState();
         KeepMouse();
@@ -383,7 +437,7 @@ public sealed class TrayApp : ApplicationContext
     void TogglePaused()
     {
         _paused = !_paused;
-        if (_loop != null) _loop.Paused = _paused;
+        foreach (var l in Loops) l.Paused = _paused;
         ShowState();
     }
 
@@ -423,9 +477,10 @@ public sealed class TrayApp : ApplicationContext
         _mirrorItem.Checked = _mirror?.Visible == true;
         if (_mirror == null) return;
         _mirror.Opacity = _opacity / 100.0;
-        var live = _mirror.Visible && !_hidden && _loop != null && _preview == null;
-        _mirror.ShowPicture(live, _output, _hidden ? "ซ่อนอยู่ ผู้ชมเห็นหน้าจอที่อยู่ข้างหลัง" : "ยังไม่ได้แสดงบนจอเสริม", (_hidden ? "ซ่อนอยู่" : _paused ? "หยุดภาพอยู่" : live ? (_only == 0 ? "แสดงสด" : _only == ViewLoop.NoWindow ? "จอดำ ไม่มีหน้าต่างที่เลือก" : "แสดงสด เฉพาะหน้าต่าง") : "รอจอเสริม") + (_recorder != null ? " • กำลังบันทึกวิดีโอ" : ""));
-        if (_loop != null) _loop.Mirror = live ? _mirror.Picture : 0;
+        var from = _loop ?? _film;
+        var live = _mirror.Visible && !_hidden && from != null && _preview == null;
+        _mirror.ShowPicture(live, _loop == null && _film != null ? FilmSize : _output, _hidden ? (_form == null ? "ซ่อนอยู่ วิดีโอเป็นสีดำ" : "ซ่อนอยู่ ผู้ชมเห็นหน้าจอที่อยู่ข้างหลัง") : "ยังไม่ได้แสดงบนจอเสริม", (_hidden ? "ซ่อนอยู่" : _paused ? "หยุดภาพอยู่" : live ? (_form == null ? "ภาพที่ลงวิดีโอ" : _only == 0 ? "แสดงสด" : _only == ViewLoop.NoWindow ? "จอดำ ไม่มีหน้าต่างที่เลือก" : "แสดงสด เฉพาะหน้าต่าง") : "รอจอเสริม") + (_recorder != null ? " • กำลังบันทึกวิดีโอ" : ""));
+        if (from != null) from.Mirror = live ? _mirror.Picture : 0;
     }
 
     void ToggleLock()
@@ -514,6 +569,7 @@ public sealed class TrayApp : ApplicationContext
         _lockItem.ShortcutKeyDisplayString = Text(Shortcuts.Lock);
         _ringItem.ShortcutKeyDisplayString = Text(Shortcuts.Ring);
         _recordItem.ShortcutKeyDisplayString = Text(Shortcuts.Record);
+        _recordWindowItem.ShortcutKeyDisplayString = Text(Shortcuts.RecordWindow);
         _quitItem.ShortcutKeyDisplayString = Text(Shortcuts.Quit) is { } quit ? quit + " สองครั้ง" : null;
         _zoomItems.Find(i => (double)i.Tag! == 1)!.ShortcutKeyDisplayString = Text(Shortcuts.ZoomReset);
     }
@@ -534,11 +590,12 @@ public sealed class TrayApp : ApplicationContext
         var extra = chosen < 0 ? null : screens[chosen].Screen;
         if (_preview == null && extra == null)
         {
+            if (_filming) StartFilm();
             Status("ไม่พบจอเสริม กำลังรอ…");
             if (!first) return; // it was unplugged: come back when it is plugged in
             var answer = MessageBox.Show(
                 "ไม่พบจอเสริม\n\nถ้าต่อจอไว้แล้ว ให้กด Win+P แล้วเลือก \"ขยาย\" (Extend)\n\n" +
-                "ต้องการทดลองโดยเปิดหน้าต่างจำลองจอเสริมขนาด 1920x1080 หรือไม่?\n(ตอบ \"ไม่\" โปรแกรมจะรอจนกว่าจะต่อจอเสริม)",
+                "ต้องการทดลองโดยเปิดหน้าต่างจำลองจอเสริมขนาด 1920x1080 หรือไม่?\n(ตอบ \"ไม่\" โปรแกรมจะรอจนกว่าจะต่อจอเสริม ระหว่างรอบันทึกวิดีโอจอหลักได้จากไอคอน)",
                 "DemoView", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Information);
             if (answer == DialogResult.Cancel) { Quit("no extra screen, cancelled"); return; }
             if (answer == DialogResult.Yes) _preview = new Size(1920, 1080);
@@ -558,15 +615,75 @@ public sealed class TrayApp : ApplicationContext
         _loop = new ViewLoop(form.Handle, main.Bounds, output.Size, _zoom, MotionNow, MarksNow, _paused, _hidden, _options.Pattern, _only,
             w => _ui.BeginInvoke(() => { if (ReferenceEquals(form, _form)) WindowGone(w); }),
             e => _ui.BeginInvoke(() => { if (ReferenceEquals(form, _form)) OnFailed(e); }));
-        _loop.Recorder = _recorder;
+        if (_filming) StartFilm(); else _loop.Recorder = _recorder;
         Status($"จอหลัก {main.Bounds.Width}x{main.Bounds.Height} → {(_preview != null ? "จำลอง" : "จอเสริม")} {output.Width}x{output.Height}");
         KeepMouse();
+    }
+
+    IEnumerable<ViewLoop> Loops => new[] { _loop, _film }.OfType<ViewLoop>();
+
+    // One window: exactly the video's pixels, so small text stays sharp.
+    Size FilmSize => _filmed == 0 ? _main.Size : Recording.VideoSize;
+
+    void StartFilm()
+    {
+        _main = Screen.PrimaryScreen!.Bounds;
+        _filmStartedAt = Stopwatch.GetTimestamp();
+        ViewLoop? film = null;
+        film = _film = new ViewLoop(0, _main, FilmSize, _filmZoom, MotionNow, MarksNow, _paused, _hidden, _options.Pattern, _filmed,
+            w => _ui.BeginInvoke(() => { if (ReferenceEquals(film, _film)) FilmedGone(w); }),
+            e => _ui.BeginInvoke(() => { if (ReferenceEquals(film, _film)) FilmFailed(); }));
+        _film.Recorder = _recorder;
+        ShowZoom();
+        UpdateMirror();
+    }
+
+    void StopFilm()
+    {
+        _film?.Stop();
+        _film = null;
+    }
+
+    // The video is black from here, never another window.
+    void FilmedGone(nint window)
+    {
+        if (window != _filmed) return;
+        _filmed = ViewLoop.NoWindow;
+        ShowState();
+        Balloon("หน้าต่างที่บันทึกอยู่ปิดไปแล้วหรือบันทึกไม่ได้ วิดีโอเป็นสีดำ ไมค์ยังอัดอยู่\nกดปุ่มบันทึกอีกครั้งเพื่อหยุด");
+    }
+
+    void LookForStuck()
+    {
+        if (_closing) return;
+        if (_film is { Stuck: true })
+        {
+            Log.Write("The picture for the video is stuck: started again");
+            FilmFailed();
+        }
+        if (_loop is { Stuck: true }) OnFailed(new TimeoutException("The view is stuck"));
+    }
+
+    // The video keeps its last picture until this works again.
+    async void FilmFailed()
+    {
+        if (Stopwatch.GetElapsedTime(_filmStartedAt).TotalSeconds > 10) _filmFailures = 0;
+        StopFilm();
+        UpdateMirror();
+        if (++_filmFailures > 5)
+        {
+            if (_recorder != null && !_finishing) ToggleRecording(); // keeps what there is
+            return;
+        }
+        await Task.Delay(1000);
+        if (_filming && _film == null && !_restart.Enabled && !_closing) StartFilm();
     }
 
     void StopView()
     {
         _loop?.Stop();
         _loop = null;
+        StopFilm(); // the mirror takes its picture from one of the two only
         var form = _form;
         _form = null; // first, so closing it is not taken for the user's X
         form?.Close();
@@ -593,7 +710,7 @@ public sealed class TrayApp : ApplicationContext
     void OnDisplayChanged(object? sender, EventArgs e) => _ui.BeginInvoke(() =>
     {
         if (_closing) return;
-        if (_form == null && !_restart.Enabled && _preview == null && Screen.AllScreens.Length < 2) return; // still waiting
+        if (_loop == null && _film == null && !_restart.Enabled && _preview == null && Screen.AllScreens.Length < 2) return; // still waiting
         Log.Write("Screens changed");
         StopView();
         RestartIn(800); // Windows sends several of these in a row
@@ -620,9 +737,10 @@ public sealed class TrayApp : ApplicationContext
         _icon.Icon = _hidden ? (rec ? _hiddenRec : _hiddenIcon) : _paused ? (rec ? _pausedRec : _pausedIcon) : rec ? _liveRec : _live;
         var time = rec ? _recorder!.Elapsed.ToString(_recorder.Elapsed.TotalHours >= 1 ? @"h\:mm\:ss" : @"m\:ss", CultureInfo.InvariantCulture) : "";
         _recordItem.Checked = rec;
+        _recordWindowItem.Enabled = !rec;
         _recordItem.Enabled = !_finishing;
-        _recordItem.Text = _finishing ? "กำลังปิดไฟล์วิดีโอ…" : rec ? "หยุดบันทึกวิดีโอ  " + time : "บันทึกวิดีโอ";
-        var tip = "DemoView — " + (rec ? $"กำลังบันทึก {time} — " : "") + (_hidden ? "ซ่อนอยู่ — " : "") + (_only == 0 ? "" : _only == ViewLoop.NoWindow ? "จอดำ ไม่มีหน้าต่างที่เลือก — " : "เฉพาะหน้าต่าง — ") + (_paused ? "หยุดภาพอยู่ — " : "") + _state;
+        _recordItem.Text = _finishing ? "กำลังปิดไฟล์วิดีโอ…" : rec ? "หยุดบันทึกวิดีโอ  " + time : _form == null && _only == 0 ? "บันทึกวิดีโอจอหลัก" : "บันทึกวิดีโอ";
+        var tip = "DemoView — " + (rec ? $"กำลังบันทึก{(!_filming ? "" : _filmed == 0 ? "จอหลัก" : _filmed == ViewLoop.ActiveWindow ? "หน้าต่างที่ใช้อยู่" : "เฉพาะหน้าต่าง")} {time} — " : "") + (_hidden ? "ซ่อนอยู่ — " : "") + (_only == 0 ? "" : _only == ViewLoop.NoWindow ? "จอดำ ไม่มีหน้าต่างที่เลือก — " : "เฉพาะหน้าต่าง — ") + (_paused ? "หยุดภาพอยู่ — " : "") + _state;
         _icon.Text = tip.Length > 120 ? tip[..120] : tip;
         UpdateMirror();
         KeepAwake();

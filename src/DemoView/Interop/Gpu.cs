@@ -135,6 +135,7 @@ public sealed unsafe partial class Gpu : IDisposable
     public int PictureWidth { get; private set; }
     public int PictureHeight { get; private set; }
 
+    // window 0 = none: only a recording and the mirror get the picture.
     public Gpu(nint window, int width, int height)
     {
         try { Create(window, width, height); }
@@ -165,7 +166,7 @@ public sealed unsafe partial class Gpu : IDisposable
         ((delegate* unmanaged[Stdcall]<nint, uint, int>)Com.Table(_dxgi)[12])(_dxgi, 1); // at most one frame waiting
 
         (_width, _height) = (width, height);
-        (_swap, _target) = CreateSwapChain(window, width, height);
+        if (window != 0) (_swap, _target) = CreateSwapChain(window, width, height);
         CreatePipeline();
     }
 
@@ -347,11 +348,15 @@ public sealed unsafe partial class Gpu : IDisposable
     // cannot be seen right now (locked PC, screen off).
     public bool Draw(in View v, in Marks marks)
     {
-        // Smaller than the original: averaged, or thin lines would vanish.
-        if (v.Zoom < 0.999) Render(v, marks, _target, 1, _psSmall, _smooth);
-        else Render(v, marks, _target, 1, _ps, SamplerFor(v));
-        var hr = Present(_swap, 1);
-        Com.Check(hr, "Present"); // the graphics card was removed or reset
+        var hr = 0;
+        if (_swap != 0)
+        {
+            // Smaller than the original: averaged, or thin lines would vanish.
+            if (v.Zoom < 0.999) Render(v, marks, _target, 1, _psSmall, _smooth);
+            else Render(v, marks, _target, 1, _ps, SamplerFor(v));
+            hr = Present(_swap, 1);
+            Com.Check(hr, "Present"); // the graphics card was removed or reset
+        }
         if (_mirror != 0)
         {
             Render(v, marks, _mirrorTarget, _mirrorScale, _psSmall, _smooth);
