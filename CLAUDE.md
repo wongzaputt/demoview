@@ -182,14 +182,14 @@ half way (the file opens, about 1 s lost), stopped at once, quit while recording
 graphics card, colours. Drawing stays at 120 pictures a second. **Not tested:** a full disk, sleep while
 recording, editing programs. The owner tried it: works well.
 
-0.10.0, not released: without an extra screen the main screen can be recorded, no preview needed; and
+0.10.0, released as v0.10.0 on 31 Dec 2026: without an extra screen the main screen can be recorded, no preview needed; and
 the active window alone (Ctrl+Alt+F10), always as 1920x1080. Checked in finished
 files, with the extra screen and with its window taken away inside the program: a test window smaller, wider
 and equal to the video, covered, with a dialog, zoomed, paused, hidden, closed; the whole main screen too.
 The owner's first try stopped for good at a file dialog of a video editor (see the rule about capture calls).
 After that: 230 tips, a real file dialog, switching between two programs, switching while paused, a view
 thread made stuck on purpose. For about 0.2 s a dialog that just opened is black. **Not tested:** a PC with
-no extra screen at all. The owner has opened the repaired one, but has not said yet how the active window went.
+no extra screen at all. The owner tried the repaired one: works well.
 
 `.github/workflows/build.yml` checks and builds every push to main and every pull request. To
 release: set `DvVersion` in `Directory.Build.props`, commit, then push the tag `v` + that version;
@@ -200,7 +200,7 @@ without a message, look at `CaptureSession.cs` first, and at the last log line.
 
 ## Next
 
-Phases 2 and 3 and recording are done. The owner tries 0.10.0 next. Nothing is agreed after it. Left out of recording on purpose: the sound of
+Phases 2 and 3 and recording are done. Nothing is agreed after them. Left out of recording on purpose: the sound of
 programs, a camera, cutting.
 
 Start a phase only after the owner has tried the one before it on real screens.
