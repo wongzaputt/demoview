@@ -1,5 +1,5 @@
 # Every push and pull request: checks and a build.
-# A version tag (v0.2.0) also makes a GitHub Release with DemoView.exe.
+# A version tag (v0.2.0) also attests DemoView.exe and makes a GitHub Release with it.
 name: Build
 
 on:
@@ -54,9 +54,33 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  release:
+  # Signed proof that this workflow made DemoView.exe from this commit. A job of its own:
+  # it alone may sign, and it runs no code of the repository.
+  attest:
     if: github.event_name == 'push' && github.ref_type == 'tag'
     needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      id-token: write # to ask Sigstore for a short-lived certificate
+      attestations: write # to store the attestation with the repository
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: DemoView
+          path: dist
+
+      - name: Same file as built
+        run: cd dist && sha256sum --check DemoView.exe.sha256
+
+      - uses: actions/attest@v4
+        with:
+          subject-path: dist/DemoView.exe
+
+  # After attest: no Release without an attestation.
+  release:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [build, attest]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

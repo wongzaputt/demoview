@@ -193,7 +193,9 @@ no extra screen at all. The owner tried the repaired one: works well.
 
 `.github/workflows/build.yml` checks and builds every push to main and every pull request. To
 release: set `DvVersion` in `Directory.Build.props`, commit, then push the tag `v` + that version;
-the workflow makes the GitHub Release with `DemoView.exe`.
+the workflow makes the GitHub Release with `DemoView.exe`. Before that its job `attest` signs
+where the file came from; only that job may sign. `codeql.yml` checks the C# code, `dependabot.yml` keeps the
+actions new. The .exe itself is not signed. README "ความปลอดภัย" lists what the program reads and writes: keep it true.
 
 The log says why the program quit (`Quit: hotkey`, `menu`, `window closed, ...`). If it crashes
 without a message, look at `CaptureSession.cs` first, and at the last log line.
