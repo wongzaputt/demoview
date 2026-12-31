@@ -14,9 +14,7 @@ public static class ViewMath
     // The view is centred on the mouse and stops at the edges and corners.
     public static View Compute(int mainW, int mainH, int outW, int outH, double zoom, double mouseX, double mouseY)
     {
-        // An extra screen with more pixels than the main one: enlarge just
-        // enough to fill it in one direction; the rest is a black border.
-        var z = Math.Max(zoom, Math.Min((double)outW / mainW, (double)outH / mainH));
+        var z = Effective(mainW, mainH, outW, outH, zoom);
 
         var srcW = Math.Min(mainW, outW / z);
         var srcH = Math.Min(mainH, outH / z);
@@ -27,6 +25,11 @@ public static class ViewMath
             Place(mouseX, srcW, mainW, z), Place(mouseY, srcH, mainH, z), srcW, srcH,
             (outW - dstW) / 2, (outH - dstH) / 2, dstW, dstH, z);
     }
+
+    // An extra screen with more pixels than the main one: enlarge just enough
+    // to fill it in one direction; the rest is a black border.
+    public static double Effective(int mainW, int mainH, int outW, int outH, double zoom) =>
+        Math.Max(zoom, Math.Min((double)outW / mainW, (double)outH / mainH));
 
     static double Place(double mouse, double size, double whole, double zoom)
     {

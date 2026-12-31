@@ -45,6 +45,8 @@ only one runs at a time and it locks its files.
 - `src/DemoView.Core/ViewMath.cs` — which part is shown and where: centring, clamping, zoom
   steps, black borders. Pure arithmetic, no Windows. Every change gets a check in
   `tests/DemoView.Tests/Program.cs`.
+- `src/DemoView.Core/Follow.cs` — the view over time: quiet zone, soft movement and zoom, the mouse
+  always inside the view. Pure arithmetic too, checked in the tests.
 - `src/DemoView.Core/Settings.cs` — what is remembered, and correcting bad values (checked in the
   tests). `src/DemoView/SettingsFile.cs` reads and writes it.
 - `src/DemoView/TrayApp.cs` — tray menu, hotkeys, start/stop/restart. UI thread.
@@ -114,7 +116,12 @@ screen: never in the picture there, at 40% too; drawing is as fast as without it
 tried it: works well.
 
 0.4.0, not released: settings are remembered. Checked by closing and starting again, with a broken
-file too; `--zoom` is for one run and is not remembered. The owner has not tried it yet.
+file too; `--zoom` is for one run and is not remembered.
+
+0.5.0, not released: soft movement (off, little, medium, much) and the quiet zone, moved forward
+from phase 3 at the owner's wish. Medium and quiet zone on are the starting values; the owner tried
+them and wants them kept. Timed on a real extra screen with `--pattern`: medium settles in about 1 s,
+much in about 2 s.
 
 `.github/workflows/build.yml` checks and builds every push to main and every pull request. To
 release: set `DvVersion` in `Directory.Build.props`, commit, then push the tag `v` + that version;
@@ -130,9 +137,10 @@ Phase 2, daily use, what is left:
 - choose hotkeys
 
 Phase 3, for the audience:
-- "quiet zone": the view moves only when the mouse nears the edge of the picture, so it does not
-  sway all the time
 - highlight ring around the mouse, click effect
 - "whole screen" zoom level, below 1x, for 2560 and 3440 main screens (an idea, not yet agreed)
+
+Later (an idea of the owner, not agreed in detail): record the extra screen's picture with the
+microphone, for demonstration videos.
 
 Start a phase only after the owner has tried the one before it on real screens.

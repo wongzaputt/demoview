@@ -19,6 +19,7 @@ public sealed class TrayApp : ApplicationContext
     readonly System.Windows.Forms.Timer _quitOnce = new() { Interval = 2000 };
     readonly ToolStripMenuItem _hideItem, _pauseItem, _lockItem, _mirrorItem;
     readonly ToolStripMenuItem _opacityItem = new("ความทึบของหน้าต่างตัวอย่าง");
+    readonly ToolStripMenuItem _smoothItem = new("ความนุ่มของการเลื่อน"), _quietItem;
     int _opacity; // per cent
     readonly Icon _live = TrayIcon(Color.FromArgb(60, 170, 255)), _pausedIcon = TrayIcon(Color.FromArgb(255, 150, 40)), _hiddenIcon = TrayIcon(Color.Gray);
     readonly System.Windows.Forms.Timer _save = new() { Interval = 1000 };
@@ -50,6 +51,9 @@ public sealed class TrayApp : ApplicationContext
         _pauseItem = new("หยุดภาพชั่วคราว", null, (_, _) => TogglePaused()) { ShortcutKeyDisplayString = "Ctrl+Alt+P" };
         _lockItem = new("ล็อกเมาส์ไว้ในจอหลัก", null, (_, _) => ToggleLock()) { ShortcutKeyDisplayString = "Ctrl+Alt+L" };
         _mirrorItem = new("แสดงตัวอย่างจอเสริมบนจอหลัก", null, (_, _) => ToggleMirror());
+        foreach (var (name, level) in new[] { ("ปิด (ตามเมาส์ทันที)", 0), ("น้อย", 1), ("กลาง", 2), ("มาก", 3) })
+            _smoothItem.DropDownItems.Add(new ToolStripMenuItem(name, null, (_, _) => SetMotion(level, _settings.QuietZone)) { Tag = level });
+        _quietItem = new("โซนนิ่ง (เลื่อนเมื่อเมาส์ใกล้ขอบภาพ)", null, (_, _) => SetMotion(_settings.Smooth, !_settings.QuietZone));
         foreach (var percent in new[] { 100, 90, 80, 70, 60, 50, 40 })
             _opacityItem.DropDownItems.Add(new ToolStripMenuItem(percent + "%" + (percent == 100 ? " (ทึบ)" : percent == 40 ? " (จางที่สุด)" : ""), null, (_, _) => SetOpacity(percent)) { Tag = percent });
         BuildMenu();
@@ -84,11 +88,14 @@ public sealed class TrayApp : ApplicationContext
             menu.Items.Add(item);
         }
         menu.Items.Add(new ToolStripSeparator());
+        menu.Items.AddRange(new ToolStripItem[] { _smoothItem, _quietItem });
+        menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(new ToolStripMenuItem("คู่มือการใช้", null, (_, _) => ShowHelp()));
         menu.Items.Add(new ToolStripMenuItem("ออกจากโปรแกรม", null, (_, _) => Quit("menu")) { ShortcutKeyDisplayString = "Ctrl+Alt+X สองครั้ง" });
         _icon.ContextMenuStrip = menu;
         ShowState();
         ShowZoom();
+        ShowMotion();
     }
 
     List<string> AddKeys()
@@ -120,6 +127,22 @@ public sealed class TrayApp : ApplicationContext
         ShowZoom();
         _settings = _settings with { Zoom = zoom }; // here only: --zoom is for one run
         Remember();
+    }
+
+    Motion MotionNow => new(Motion.Levels[_settings.Smooth], _settings.QuietZone);
+
+    void SetMotion(int smooth, bool quiet)
+    {
+        _settings = _settings with { Smooth = smooth, QuietZone = quiet };
+        if (_loop != null) _loop.Motion = MotionNow;
+        ShowMotion();
+        Remember();
+    }
+
+    void ShowMotion()
+    {
+        foreach (ToolStripMenuItem i in _smoothItem.DropDownItems) i.Checked = (int)i.Tag! == _settings.Smooth;
+        _quietItem.Checked = _settings.QuietZone;
     }
 
     void ShowZoom()
@@ -270,7 +293,7 @@ public sealed class TrayApp : ApplicationContext
         _form = form;
         if (!_hidden) form.Show();
         _startedAt = Stopwatch.GetTimestamp();
-        _loop = new ViewLoop(form.Handle, main.Bounds, output.Size, _zoom, _paused, _hidden, _options.Pattern,
+        _loop = new ViewLoop(form.Handle, main.Bounds, output.Size, _zoom, MotionNow, _paused, _hidden, _options.Pattern,
             e => _ui.BeginInvoke(() => { if (ReferenceEquals(form, _form)) OnFailed(e); }));
         Status($"จอหลัก {main.Bounds.Width}x{main.Bounds.Height} → {(_preview != null ? "จำลอง" : "จอเสริม")} {output.Width}x{output.Height}");
         KeepMouse();

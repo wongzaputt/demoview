@@ -47,6 +47,60 @@ Equal(3.0, ViewMath.Step(3, +1), "up stays at the top");
 Equal(1.5, ViewMath.Step(2, -1), "down from 2");
 Equal(1.0, ViewMath.Step(1, -1), "down stays at 1");
 
+// ---- following the mouse over time (3440x1440 main, 1920x1080 extra) ----
+Follow New() => new(3440, 1440, 1920, 1080);
+const double Frame = 1 / 60.0;
+Motion direct = new(0, false), quiet = new(0, true), soft = new(0.25, false), both = new(0.25, true);
+
+var f = New();
+foreach (var (x, y) in new[] { (1720, 720), (0, 0), (3439, 1439), (1000, 900) }) Equal(At(x, y), f.Step(1, x, y, Frame, direct), "off: exactly the old way");
+
+f = New();
+var rest = f.Step(1, 1720, 720, Frame, quiet);
+Equal(rest, f.Step(1, 1720 + 575, 720, Frame, quiet), "quiet zone: rests while the mouse is in the middle 60%");
+Equal(rest.SrcX + 24, f.Step(1, 1720 + 600, 720, Frame, quiet).SrcX, "quiet zone: moves by what the mouse goes beyond");
+Equal(rest.SrcX + 24, f.Step(1, 1720 + 100, 720, Frame, quiet).SrcX, "quiet zone: does not come back by itself");
+Equal(1520.0, f.Step(1, 3439, 720, Frame, quiet).SrcX, "quiet zone: still reaches the edge");
+
+f = New();
+f.Step(1, 1200, 720, Frame, soft);
+double before = At(1200, 720).SrcX, goal = At(1500, 720).SrcX;
+var steps = new List<double>();
+for (var i = 0; i < 180; i++) steps.Add(f.Step(1, 1500, 720, Frame, soft).SrcX);
+True(steps[0] < before + 30, "soft: starts gently");
+True(steps.Zip(steps.Skip(1)).All(p => p.Second >= p.First) && steps.Max() <= goal, "soft: never back, never past the target");
+Equal(goal, steps[^1], "soft: arrives exactly");
+True(steps.FindIndex(s => s == goal) < 120, "soft: arrives within two seconds");
+
+double After(int perSecond) { var g = New(); g.Step(1, 1200, 720, 0, soft); View v = default; for (var i = 0; i < perSecond / 5; i++) v = g.Step(1, 1500, 720, 1.0 / perSecond, soft); return v.SrcX; }
+True(Math.Abs(After(60) - After(240)) <= 1, "soft: the same at 60 and 240 pictures a second");
+
+f = New();
+f.Step(1, 1720, 720, Frame, both);
+var zooms = new List<double>();
+for (var i = 0; i < 180; i++) zooms.Add(f.Step(2, 1720, 720, Frame, both).Zoom);
+True(zooms[0] < 1.2 && zooms.Zip(zooms.Skip(1)).All(p => p.Second >= p.First) && zooms.Max() <= 2, "soft: zoom glides up without going past");
+Equal(At(1720, 720, 2), f.Step(2, 1720, 720, Frame, both), "soft: zoom arrives exactly, mouse in the middle");
+
+f.Restart();
+Equal(At(300, 300), f.Step(1, 300, 300, Frame, soft), "after a pause: at once, no gliding");
+
+var chance = new Random(7);
+foreach (var level in Motion.Levels)
+    foreach (var isQuiet in new[] { false, true })
+    {
+        var g = New();
+        for (var i = 0; i < 2000; i++)
+        {
+            double mx = chance.Next(3440), my = chance.Next(1440), z = ViewMath.ZoomSteps[i / 50 % 5];
+            var v = g.Step(z, mx, my, Frame, new Motion(level, isQuiet));
+            True(mx >= v.SrcX && mx <= v.SrcX + v.SrcW && my >= v.SrcY && my <= v.SrcY + v.SrcH
+                && v.SrcX >= 0 && v.SrcY >= 0 && v.SrcX + v.SrcW <= 3440 + 1e-6 && v.SrcY + v.SrcH <= 1440 + 1e-6, $"wild mouse stays in the view, level {level} quiet {isQuiet} step {i}");
+        }
+    }
+var alike = new Follow(1920, 1080, 1920, 1080);
+Equal(Same(1, 0, 0), alike.Step(1, 1900, 1000, Frame, both), "same size at zoom 1 still never moves");
+
 // ---- settings ----
 var kept = new Settings { Zoom = 1.5, LockMouse = false, Mirror = true, MirrorOpacity = 60, MirrorBounds = [10, 20, 480, 270] };
 var back = Settings.FromJson(kept.ToJson());
@@ -56,6 +110,7 @@ Equal(new Settings(), Settings.FromJson("{\"Unknown\": 5}"), "settings: names fr
 var odd = Settings.FromJson("{\"Zoom\": 99, \"MirrorOpacity\": 0, \"MirrorBounds\": [1, 2, 0, 5]}");
 Equal((3.0, 40), (odd.Zoom, odd.MirrorOpacity), "settings: values out of range are corrected");
 True(odd.MirrorBounds == null, "settings: a window without a size is ignored");
+Equal((3, true), (Settings.FromJson("{\"Smooth\": 9}").Smooth, Settings.FromJson("{\"Smooth\": 9}").QuietZone), "settings: smoothness is corrected");
 Equal(1.25, Settings.FromJson("{\"Zoom\": 1.3}").Zoom, "settings: zoom goes to the nearest step");
 Equal(100, Settings.FromJson("{\"MirrorOpacity\": 97}").MirrorOpacity, "settings: opacity goes to the nearest step");
 var area = new System.Drawing.Rectangle(0, 0, 1920, 1040);

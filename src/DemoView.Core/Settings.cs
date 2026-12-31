@@ -9,6 +9,8 @@ public sealed record Settings
 {
     public double Zoom { get; init; } = 1;
     public bool LockMouse { get; init; } = true;
+    public int Smooth { get; init; } = 2;          // index in Motion.Levels
+    public bool QuietZone { get; init; } = true;
     public bool Mirror { get; init; }
     public int MirrorOpacity { get; init; } = 100; // per cent
     public int[]? MirrorBounds { get; init; }      // x, y, width, height; null = the usual place
@@ -25,6 +27,7 @@ public sealed record Settings
         return s with
         {
             Zoom = ViewMath.ZoomSteps.MinBy(z => Math.Abs(z - s.Zoom)),
+            Smooth = Math.Clamp(s.Smooth, 0, Motion.Levels.Length - 1),
             MirrorOpacity = (int)Math.Round(Math.Clamp(s.MirrorOpacity, 40, 100) / 10.0) * 10,
             MirrorBounds = s.MirrorBounds is [_, _, > 0, > 0] ? s.MirrorBounds : null,
         };
