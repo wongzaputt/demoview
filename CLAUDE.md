@@ -99,6 +99,8 @@ only one runs at a time and it locks its files.
   for 0.1 s, about one in a hundred, stopped the video for good. So captures of windows are opened and all
   are ended on threads of their own (`CaptureSession.Open`, `Dispose`), never on a view thread.
 - A view thread that does not turn for 5 s is given up and replaced (`ViewLoop.Stuck`, `LookForStuck`).
+- Waiting times must not count the time the PC sleeps, or a window is minimized: the clock runs on, and one look
+  after waking would find everything late. So `Stuck` counts looks, and `WindowSource.Layer` caps each step.
 - The video is always 1920x1080, with black borders (owner's wish, for YouTube).
 - Paused must never show the live screen: a restart while paused shows black until Ctrl+Alt+P.
 - One window chosen: nothing else may ever reach the extra screen. Closed or not to be captured:
@@ -190,6 +192,12 @@ The owner's first try stopped for good at a file dialog of a video editor (see t
 After that: 230 tips, a real file dialog, switching between two programs, switching while paused, a view
 thread made stuck on purpose. For about 0.2 s a dialog that just opened is black. **Not tested:** a PC with
 no extra screen at all. The owner tried the repaired one: works well.
+
+0.10.1, not released: two faults, both made to happen first. A paused picture turned black after a sleep (2 of 3
+with the whole program frozen for 12 s); a chosen window that was minimized while the screens changed was black when
+restored after 5 s (all of 6 kinds of windows). After the repair 3 of 3 and 30 of 30 are right, and a hung view
+thread and a window without a picture are still found after 5 s. Tested in the preview window. **Not tested yet:**
+a real sleep, a real unplug.
 
 `.github/workflows/build.yml` checks and builds every push to main and every pull request. To
 release: set `DvVersion` in `Directory.Build.props`, commit, then push the tag `v` + that version;

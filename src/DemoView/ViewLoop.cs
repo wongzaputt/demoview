@@ -49,8 +49,19 @@ public sealed class ViewLoop
 
     // Something it called does not come back (Windows, a driver, an antivirus
     // program in between): it is to be given up, and another one started.
-    public bool Stuck => _thread.IsAlive && Stopwatch.GetElapsedTime(Volatile.Read(ref _turn)).TotalSeconds > 5;
-    long _turn = Stopwatch.GetTimestamp();
+    // UI thread only.
+    public bool Stuck => _thread.IsAlive && _still >= 5;
+
+    // Once a second, from the UI thread. Looks are counted, not time: the time a
+    // PC sleeps would count too, and the paused picture would be lost on waking.
+    public void Look()
+    {
+        var turn = Volatile.Read(ref _turn);
+        _still = turn == _seen ? _still + 1 : 0;
+        _seen = turn;
+    }
+    long _turn, _seen = -1;
+    int _still;
 
     // gone: the shown window was closed or cannot be shown; also on the view thread.
     // window: 0 = on no screen, only for a recording.
@@ -124,7 +135,7 @@ public sealed class ViewLoop
         long looked = 0, holding = 0, failed = 0;
         while (!_stop)
         {
-            Volatile.Write(ref _turn, Stopwatch.GetTimestamp());
+            Volatile.Write(ref _turn, _turn + 1);
             if (Volatile.Read(ref _mirror) is var wanted && wanted != mirror)
             {
                 gpu.SetMirror(mirror = wanted);

@@ -656,6 +656,7 @@ public sealed class TrayApp : ApplicationContext
     void LookForStuck()
     {
         if (_closing) return;
+        foreach (var l in Loops) l.Look();
         if (_film is { Stuck: true })
         {
             Log.Write("The picture for the video is stuck: started again");

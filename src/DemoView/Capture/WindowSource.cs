@@ -13,7 +13,8 @@ public sealed class WindowSource : IFrameSource
     sealed class Layer(Gpu gpu, nint window, Size room) : IDisposable
     {
         Task<CaptureSession>? _opening = CaptureSession.Open(gpu, window, room);
-        readonly long _asked = Stopwatch.GetTimestamp();
+        long _looked = Stopwatch.GetTimestamp();
+        double _waited;
         CaptureSession? _capture;
         nint _picture;
         Size _size;
@@ -21,11 +22,16 @@ public sealed class WindowSource : IFrameSource
         public nint Window => window;
         public Rectangle Bounds;
         public bool Ready => _picture != 0;
-        public bool Late => _picture == 0 && Stopwatch.GetElapsedTime(_asked).TotalSeconds > 5;
+        public bool Late => _picture == 0 && _waited > 5;
 
         // COMException: the window cannot be captured.
         public bool Update()
         {
+            // Nobody looks while the window is minimized or the PC sleeps, and no
+            // picture can come then: a long time between two looks hardly counts.
+            var now = Stopwatch.GetTimestamp();
+            _waited += Math.Min(0.2, Stopwatch.GetElapsedTime(_looked, now).TotalSeconds);
+            _looked = now;
             if (_opening is { IsCompleted: true } done)
             {
                 _opening = null;
