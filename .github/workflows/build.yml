@@ -1,0 +1,77 @@
+# Every push and pull request: checks and a build.
+# A version tag (v0.2.0) also makes a GitHub Release with DemoView.exe.
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+
+      # First, so that a wrong tag fails before anything is built.
+      - name: The tag is the program's version
+        if: github.ref_type == 'tag'
+        run: |
+          $version = dotnet msbuild src/DemoView/DemoView.csproj -getProperty:Version
+          if ($env:GITHUB_REF_NAME -ne "v$version") {
+            Write-Error "Tag $env:GITHUB_REF_NAME, but DvVersion in Directory.Build.props is $version"
+            exit 1
+          }
+
+      - name: Checks
+        run: dotnet run --project tests/DemoView.Tests
+
+      - name: Publish
+        run: dotnet publish src/DemoView -c Release -o dist
+
+      - name: SHA-256
+        run: |
+          $hash = (Get-FileHash dist/DemoView.exe -Algorithm SHA256).Hash.ToLower()
+          # Unix line end: sha256sum in the release job does not take the Windows one.
+          "$hash *DemoView.exe`n" | Set-Content dist/DemoView.exe.sha256 -NoNewline
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: DemoView
+          path: |
+            dist/DemoView.exe
+            dist/DemoView.exe.sha256
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write # to make the release; the build job cannot
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: DemoView
+          path: dist
+
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          (cd dist && sha256sum --check DemoView.exe.sha256)
+          gh release create "$GITHUB_REF_NAME" dist/DemoView.exe dist/DemoView.exe.sha256 \
+            --verify-tag --title "DemoView $GITHUB_REF_NAME" --generate-notes

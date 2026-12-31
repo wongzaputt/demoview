@@ -5,6 +5,7 @@
     <TargetFramework>$(DvTfm)</TargetFramework>
     <RootNamespace>DemoView</RootNamespace>
     <Version>$(DvVersion)</Version>
+    <DebugType>none</DebugType>
   </PropertyGroup>
 
 </Project>

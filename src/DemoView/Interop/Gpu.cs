@@ -56,7 +56,7 @@ public sealed unsafe class Gpu : IDisposable
         float4 ps(P i) : SV_Target { return float4(pic.Sample(smp, i.uv).rgb, 1); }
         """;
 
-    nint _device, _context, _dxgi, _swap, _target, _vs, _ps, _constants, _sharp, _smooth, _picture, _pictureView;
+    nint _device, _context, _dxgi, _swap, _target, _vs, _ps, _constants, _sharp, _smooth, _picture, _pictureView, _frozen, _frozenView;
 
     public nint DxgiDevice => _dxgi;
     public int PictureWidth { get; private set; }
@@ -175,25 +175,48 @@ public sealed unsafe class Gpu : IDisposable
     // frame goes back to Windows at once and the view can move without a new one.
     public void CreatePicture(int width, int height)
     {
+        Unfreeze();
         Com.Release(ref _pictureView); Com.Release(ref _picture);
-        nint p;
-        var d = new TextureDesc { Width = (uint)width, Height = (uint)height, MipLevels = 1, ArraySize = 1, Format = FormatBgra8, SampleCount = 1, BindFlags = 8 }; // shader resource
-        Com.Check(((delegate* unmanaged[Stdcall]<nint, TextureDesc*, void*, nint*, int>)Com.Table(_device)[5])(_device, &d, null, &p), "CreateTexture2D");
-        _picture = p;
-        Com.Check(((delegate* unmanaged[Stdcall]<nint, nint, void*, nint*, int>)Com.Table(_device)[7])(_device, _picture, null, &p), "CreateShaderResourceView");
-        _pictureView = p;
+        (_picture, _pictureView) = NewTexture(width, height);
         PictureWidth = width; PictureHeight = height;
     }
 
-    // texture: an ID3D11Texture2D of the same size and format as the picture.
-    public void CopyToPicture(nint texture) =>
-        ((delegate* unmanaged[Stdcall]<nint, nint, nint, void>)Com.Table(_context)[47])(_context, _picture, texture);
+    (nint texture, nint view) NewTexture(int width, int height)
+    {
+        nint texture, view;
+        var d = new TextureDesc { Width = (uint)width, Height = (uint)height, MipLevels = 1, ArraySize = 1, Format = FormatBgra8, SampleCount = 1, BindFlags = 8 }; // shader resource
+        Com.Check(((delegate* unmanaged[Stdcall]<nint, TextureDesc*, void*, nint*, int>)Com.Table(_device)[5])(_device, &d, null, &texture), "CreateTexture2D");
+        var hr = ((delegate* unmanaged[Stdcall]<nint, nint, void*, nint*, int>)Com.Table(_device)[7])(_device, texture, null, &view);
+        if (hr < 0) Com.Release(ref texture);
+        Com.Check(hr, "CreateShaderResourceView");
+        return (texture, view);
+    }
 
-    public void FillPicture(uint[] bgra)
+    // From now on a copy of the picture is drawn (or black), while the picture
+    // itself goes on being updated. So Unfreeze shows the present at once.
+    public void Freeze(bool black)
+    {
+        Unfreeze();
+        (_frozen, _frozenView) = NewTexture(PictureWidth, PictureHeight);
+        if (black) Fill(_frozen, new uint[PictureWidth * PictureHeight]);
+        else Copy(_frozen, _picture);
+    }
+
+    public void Unfreeze() { Com.Release(ref _frozenView); Com.Release(ref _frozen); }
+
+    // texture: an ID3D11Texture2D of the same size and format as the picture.
+    public void CopyToPicture(nint texture) => Copy(_picture, texture);
+
+    void Copy(nint to, nint from) =>
+        ((delegate* unmanaged[Stdcall]<nint, nint, nint, void>)Com.Table(_context)[47])(_context, to, from);
+
+    public void FillPicture(uint[] bgra) => Fill(_picture, bgra);
+
+    void Fill(nint texture, uint[] bgra)
     {
         fixed (uint* data = bgra)
             ((delegate* unmanaged[Stdcall]<nint, nint, uint, void*, void*, uint, uint, void>)Com.Table(_context)[48])
-                (_context, _picture, 0, null, data, (uint)PictureWidth * 4, 0);
+                (_context, texture, 0, null, data, (uint)PictureWidth * 4, 0);
     }
 
     // Draws the view and waits for the screen's refresh. False = the window
@@ -210,7 +233,7 @@ public sealed unsafe class Gpu : IDisposable
         ((delegate* unmanaged[Stdcall]<nint, nint, uint, void*, void*, uint, uint, void>)t[48])(c, _constants, 0, null, &part, 0, 0);
 
         var black = stackalloc float[4] { 0, 0, 0, 1 };
-        nint target = _target, constants = _constants, pic = _pictureView;
+        nint target = _target, constants = _constants, pic = _frozenView != 0 ? _frozenView : _pictureView;
         // Whole-number zoom: nearest pixel keeps text sharp. In between: smooth.
         var sampler = Math.Abs(v.Zoom - Math.Round(v.Zoom)) < 0.001 ? _sharp : _smooth;
         var vp = new Viewport { X = v.DstX, Y = v.DstY, W = v.DstW, H = v.DstH, Far = 1 };
@@ -236,6 +259,7 @@ public sealed unsafe class Gpu : IDisposable
     public void Dispose()
     {
         if (_context != 0) ((delegate* unmanaged[Stdcall]<nint, void>)Com.Table(_context)[110])(_context); // ClearState
+        Unfreeze();
         Com.Release(ref _pictureView); Com.Release(ref _picture);
         Com.Release(ref _sharp); Com.Release(ref _smooth); Com.Release(ref _constants);
         Com.Release(ref _ps); Com.Release(ref _vs);

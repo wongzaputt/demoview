@@ -32,12 +32,12 @@ Talk to the owner in Thai. UI text and README are Thai; code, comments and this 
 dotnet run --project tests/DemoView.Tests          # checks; exit code 0 = passed
 dotnet run --project src/DemoView -- --preview     # no extra screen: ordinary window, 1920x1080
 dotnet run --project src/DemoView                  # the real thing, needs an extra screen
-dotnet publish src/DemoView -c Release -o publish  # one self-contained DemoView.exe
+dotnet publish src/DemoView -c Release -o dist     # one self-contained DemoView.exe
 ```
 
 Options: `--preview [WxH]`, `--zoom N` (1 to 3), `--pattern` (test picture instead of capture;
 the colour of each pixel encodes its position, see `PatternSource`).
-Log: `%LOCALAPPDATA%\DemoView\demoview.log`. Quit a running copy (Ctrl+Alt+End) before building:
+Log: `%LOCALAPPDATA%\DemoView\demoview.log`. Quit a running copy (Ctrl+Alt+X twice) before building:
 only one runs at a time and it locks its files.
 
 ## Layout
@@ -48,6 +48,8 @@ only one runs at a time and it locks its files.
 - `src/DemoView/TrayApp.cs` — tray menu, hotkeys, start/stop/restart. UI thread.
 - `src/DemoView/ViewLoop.cs` — the view thread: newest frame, mouse position, draw. Owns all
   graphics objects.
+- `src/DemoView/HelpForm.cs` — "คู่มือการใช้": every hotkey in Thai. Keep it, the README and
+  `TrayApp.AddKeys` in step.
 - `src/DemoView/OutputForm.cs` — the borderless window on the extra screen, or the preview.
 - `src/DemoView/Capture/ScreenSource.cs` — Windows.Graphics.Capture of the main screen.
 - `src/DemoView/Interop/` — `Gpu.cs` (Direct3D 11), `Com.cs`, `Native.cs` (user32, dwmapi).
@@ -65,34 +67,50 @@ only one runs at a time and it locks its files.
   moves it over the main screen when the extra one is unplugged.
 - The preview window is excluded from capture (WDA_EXCLUDEFROMCAPTURE), or it films itself.
 - Captured frames must be closed (`WinRt.CloseAndRelease`): the pool has only two.
-- Hotkeys: Ctrl+Alt+Q belongs to NgernKao, another program of the owner. Do not use it.
+- Hotkeys: Ctrl+Alt+Q belongs to NgernKao, another program of the owner. Do not use it: quit is Ctrl+Alt+X, twice within 2 s (owner, 31 Dec 2026).
+- Paused must never show the live screen: a restart while paused shows black until Ctrl+Alt+P.
+- Windows drops the mouse lock when another program comes to the front; a timer sets it again.
 - Warnings are errors.
 
 ## Status
 
-Phase 1 is written (0.1.0). Tested on Wine with 3440x1440 + 1920x1080 screens and `--pattern`:
-position exact to the pixel at centre, corners and edge, zoom, hotkeys, no movement while the
-mouse is on the extra screen, unplug/replug (simulated display-change message), preview, quit.
+Phase 1 is written (0.1.0) and passed its test on real Windows 11 on 31 Dec 2026, real capture
+included. Nothing in the capture code had to be changed. Before that it was tested on Wine with
+3440x1440 + 1920x1080 screens and `--pattern`: position exact to the pixel.
 
-**Not tested: real capture.** Wine has no Windows.Graphics.Capture, so `ScreenSource.cs` has only
-been compiled. Not tested either: `dotnet publish`. There is no GitHub workflow yet. Do this first, on
-Windows 11:
+Passed on Windows 11, seen by the owner, with the log read after each step:
 
-1. `dotnet run --project src/DemoView -- --preview`: the picture appears, follows the mouse,
-   stops at edges; the pointer is in it; no yellow border around the main screen; the preview
-   does not show itself.
-2. Ctrl+Alt+= / Ctrl+Alt+- / Ctrl+Alt+0 / Ctrl+Alt+End.
-3. Play a video on the main screen: smooth? CPU in Task Manager?
-4. With a real extra screen: focus stays on the main screen; different Windows scale on the two
-   screens; unplug and replug USB-C; Win+L and back; sleep and wake.
+- Preview: picture, follows the mouse, stops at edges, pointer in it, no yellow border, does not
+  show itself. Zoom and quit hotkeys. Video is smooth; about 10% of one core at 3440x1440.
+- Real extra screen of the same resolution as the main one (3440x1440 both): fills the screen,
+  stays above another program's full-screen window, focus stays on the main screen.
+- Main screen at 100% and extra at 150% scale: window size exact, no black border, 99.9% or more
+  of the pixels equal to the main screen.
+- Unplug and replug, Win+L and back, sleep (S3, a few seconds) and wake. After sleep and lock the
+  capture simply goes on, without a restart.
+- `dotnet publish`: one DemoView.exe, starts and captures.
 
-If it crashes without a message, look at `ScreenSource.cs` first, and at the last log line.
+Not tested on real hardware yet:
+
+- A real 1920x1080 extra screen, the typical one. Only the preview had that size.
+- Main screen at another scale than 100%.
+- Unplug and replug within a second or two; a long sleep.
+
+Phase 2, first part, is written (0.2.0): hide (Ctrl+Alt+H), pause (P), mouse lock (L, on from the
+start), quit with X twice, help window. Checked on a real extra screen with messages sent to the
+program and pixels read back. The owner then used the published DemoView.exe on another PC:
+works well (screen sizes there not noted).
+
+`.github/workflows/build.yml` checks and builds every push to main and every pull request. To
+release: set `DvVersion` in `Directory.Build.props`, commit, then push the tag `v` + that version;
+the workflow makes the GitHub Release with `DemoView.exe`. It has not run on GitHub yet.
+
+The log says why the program quit (`Quit: hotkey`, `menu`, `window closed, ...`). If it crashes
+without a message, look at `ScreenSource.cs` first, and at the last log line.
 
 ## Next
 
-Phase 2, daily use:
-- lock the mouse to the main screen (can be turned off)
-- hotkeys: freeze the picture; hide the window (PowerPoint also wants the extra screen)
+Phase 2, daily use, what is left:
 - choose the extra screen when there are several; keep the PC awake while showing
 - remember settings; choose hotkeys
 

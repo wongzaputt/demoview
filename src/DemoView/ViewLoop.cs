@@ -14,14 +14,21 @@ public sealed class ViewLoop
     readonly bool _pattern;
     readonly Action<Exception> _failed;
     readonly Thread _thread;
-    volatile bool _stop;
+    volatile bool _stop, _paused, _hidden;
     double _zoom;
 
     public double Zoom { get => Volatile.Read(ref _zoom); set => Volatile.Write(ref _zoom, value); }
 
+    // The audience keeps seeing the same picture. Paused from the start: black,
+    // never the live screen, until the presenter goes on.
+    public bool Paused { set => _paused = value; }
+    // The window cannot be seen: keep up with the main screen, draw nothing.
+    public bool Hidden { set => _hidden = value; }
+
     // failed is called on the view thread, after everything was let go.
-    public ViewLoop(nint window, Rectangle main, Size output, double zoom, bool pattern, Action<Exception> failed)
+    public ViewLoop(nint window, Rectangle main, Size output, double zoom, bool paused, bool hidden, bool pattern, Action<Exception> failed)
     {
+        (_paused, _hidden) = (paused, hidden);
         (_window, _main, _output, _zoom, _pattern, _failed) = (window, main, output, zoom, pattern, failed);
         _thread = new Thread(Run) { IsBackground = true, Name = "view", Priority = ThreadPriority.AboveNormal };
         _thread.Start();
@@ -52,10 +59,18 @@ public sealed class ViewLoop
             : new ScreenSource(gpu, Native.MonitorOf(_main));
 
         double mouseX = _main.Width / 2.0, mouseY = _main.Height / 2.0;
-        var shown = default(View);
-        var hasPicture = false;
+        View view = default, shown = default;
+        bool hasPicture = false, frozen = false, dirty = false;
         while (!_stop)
         {
+            // Before the next frame is fetched: what stays is what was seen last.
+            if (_paused != frozen)
+            {
+                frozen = !frozen;
+                if (frozen) gpu.Freeze(black: !hasPicture); else gpu.Unfreeze();
+                dirty = true;
+            }
+
             var fresh = source.Update();
             hasPicture |= fresh;
 
@@ -64,11 +79,19 @@ public sealed class ViewLoop
             if (Native.GetCursorPos(out var p) && _main.Contains(p.X, p.Y))
                 (mouseX, mouseY) = (p.X - _main.X, p.Y - _main.Y);
 
-            var view = ViewMath.Compute(gpu.PictureWidth, gpu.PictureHeight, _output.Width, _output.Height, Zoom, mouseX, mouseY);
-            if (hasPicture && (fresh || view != shown))
+            if (!frozen || view == default)
+                view = ViewMath.Compute(gpu.PictureWidth, gpu.PictureHeight, _output.Width, _output.Height, Zoom, mouseX, mouseY);
+            dirty |= (fresh && !frozen) || view != shown;
+            if (_hidden)
+            {
+                dirty = true;
+                Thread.Sleep(15);
+            }
+            else if (dirty && (hasPicture || frozen))
             {
                 shown = view;
-                if (!gpu.Draw(view)) Thread.Sleep(100);
+                dirty = !gpu.Draw(view); // not visible right now: try again
+                if (dirty) Thread.Sleep(100);
             }
             else WaitForRefresh();
         }

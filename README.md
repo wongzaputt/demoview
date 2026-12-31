@@ -12,10 +12,15 @@
 
 | ปุ่ม | ผล |
 |---|---|
+| Ctrl+Alt+H | ซ่อน/แสดงภาพบนจอเสริม (Hide) ซ่อนแล้วเห็นหน้าจอที่อยู่ข้างหลัง |
+| Ctrl+Alt+P | หยุดภาพ/แสดงสดต่อ (Pause) ผู้ชมเห็นภาพเดิมค้างไว้ |
+| Ctrl+Alt+L | ล็อก/ปลดล็อกเมาส์ไว้ในจอหลัก (Lock) เปิดไว้ตั้งแต่แรก |
 | Ctrl+Alt++ | ซูมเข้า (1x, 1.25x, 1.5x, 2x, 3x) |
 | Ctrl+Alt+- | ซูมออก |
 | Ctrl+Alt+0 | กลับเป็น 1x |
-| Ctrl+Alt+End | ออกจากโปรแกรม |
+| Ctrl+Alt+X สองครั้งติดกัน | ออกจากโปรแกรม (Exit) |
+
+ดูคำอธิบายทั้งหมดได้จากเมนู **คู่มือการใช้** ที่ไอคอน
 
 ถ้าจอหลักกับจอเสริมละเอียดเท่ากัน (เช่น Full HD ทั้งคู่) ที่ 1x จะเห็นเต็มจอและไม่เลื่อน ต้องซูมก่อนภาพจึงเลื่อนตามเมาส์
 
@@ -30,10 +35,10 @@
 ```
 dotnet run --project tests/DemoView.Tests
 dotnet run --project src/DemoView -- --preview
-dotnet publish src/DemoView -c Release -o publish
+dotnet publish src/DemoView -c Release -o dist
 ```
 
-ได้ `publish\DemoView.exe` ไฟล์เดียว นำไปใช้เครื่องอื่นได้โดยไม่ต้องติดตั้ง .NET
+ได้ `dist\DemoView.exe` ไฟล์เดียว นำไปใช้เครื่องอื่นได้โดยไม่ต้องติดตั้ง .NET
 
 ## ข้อจำกัด
 
