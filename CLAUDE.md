@@ -22,7 +22,7 @@ Talk to the owner in Thai. UI text and README are Thai; code, comments and this 
 - Pictures for the README or an issue: the program films the whole screen. Use an empty desktop
   or `--pattern`, never a screen with real work on it.
 - The log holds screen sizes, states and errors only. Never log window titles or pictures.
-- Settings (phase 2) belong to each PC, in `%APPDATA%\DemoView`, never in the repository.
+- Settings belong to each PC, in `%APPDATA%\DemoView\settings.json`, never in the repository.
 - Private notes go in `CLAUDE.local.md`, which git ignores.
 - Commit with the owner's GitHub noreply address (`git config user.email`).
 
@@ -45,6 +45,8 @@ only one runs at a time and it locks its files.
 - `src/DemoView.Core/ViewMath.cs` — which part is shown and where: centring, clamping, zoom
   steps, black borders. Pure arithmetic, no Windows. Every change gets a check in
   `tests/DemoView.Tests/Program.cs`.
+- `src/DemoView.Core/Settings.cs` — what is remembered, and correcting bad values (checked in the
+  tests). `src/DemoView/SettingsFile.cs` reads and writes it.
 - `src/DemoView/TrayApp.cs` — tray menu, hotkeys, start/stop/restart. UI thread.
 - `src/DemoView/ViewLoop.cs` — the view thread: newest frame, mouse position, draw. Owns all
   graphics objects.
@@ -72,6 +74,8 @@ only one runs at a time and it locks its files.
 - Captured frames must be closed (`WinRt.CloseAndRelease`): the pool has only two.
 - Hotkeys: Ctrl+Alt+Q belongs to NgernKao, another program of the owner. Do not use it: quit is Ctrl+Alt+X, twice within 2 s (owner, 31 Dec 2026).
 - Paused must never show the live screen: a restart while paused shows black until Ctrl+Alt+P.
+- Paused and hidden are never remembered: a start must not give a black or missing picture.
+- The mirror stays on the main screen, or it would cover the audience's picture.
 - Windows drops the mouse lock when another program comes to the front; a timer sets it again.
 - Warnings are errors.
 
@@ -109,6 +113,9 @@ works well, main and extra screen both 1920x1080. Released as v0.2.0.
 screen: never in the picture there, at 40% too; drawing is as fast as without it. The owner
 tried it: works well.
 
+0.4.0, not released: settings are remembered. Checked by closing and starting again, with a broken
+file too; `--zoom` is for one run and is not remembered. The owner has not tried it yet.
+
 `.github/workflows/build.yml` checks and builds every push to main and every pull request. To
 release: set `DvVersion` in `Directory.Build.props`, commit, then push the tag `v` + that version;
 the workflow makes the GitHub Release with `DemoView.exe`.
@@ -120,7 +127,7 @@ without a message, look at `ScreenSource.cs` first, and at the last log line.
 
 Phase 2, daily use, what is left:
 - choose the extra screen when there are several; keep the PC awake while showing
-- remember settings; choose hotkeys
+- choose hotkeys
 
 Phase 3, for the audience:
 - "quiet zone": the view moves only when the mouse nears the edge of the picture, so it does not

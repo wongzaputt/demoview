@@ -3,14 +3,14 @@ using System.Globalization;
 namespace DemoView;
 
 // --preview [WxH]   an ordinary window instead of the extra screen (1920x1080)
-// --zoom N          starting zoom, 1 to 3
+// --zoom N          starting zoom, 1 to 3, instead of the remembered one
 // --pattern         a test picture instead of the main screen
-public sealed record Options(Size? Preview, double Zoom, bool Pattern)
+public sealed record Options(Size? Preview, double? Zoom, bool Pattern)
 {
     public static Options Parse(string[] args)
     {
         Size? preview = null;
-        var zoom = 1.0;
+        double? zoom = null;
         var pattern = false;
         for (var i = 0; i < args.Length; i++)
         {

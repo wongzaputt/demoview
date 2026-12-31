@@ -1,0 +1,42 @@
+using System.Drawing;
+using System.Text.Json;
+
+namespace DemoView;
+
+// What is remembered between two runs. Paused and hidden are left out on
+// purpose: the program must never start with a black or missing picture.
+public sealed record Settings
+{
+    public double Zoom { get; init; } = 1;
+    public bool LockMouse { get; init; } = true;
+    public bool Mirror { get; init; }
+    public int MirrorOpacity { get; init; } = 100; // per cent
+    public int[]? MirrorBounds { get; init; }      // x, y, width, height; null = the usual place
+
+    static readonly JsonSerializerOptions Format = new() { WriteIndented = true };
+
+    public string ToJson() => JsonSerializer.Serialize(this, Format);
+
+    // The file may have been edited by hand: values out of range are corrected.
+    // Throws JsonException when it is not readable at all.
+    public static Settings FromJson(string json)
+    {
+        var s = JsonSerializer.Deserialize<Settings>(json) ?? new Settings();
+        return s with
+        {
+            Zoom = ViewMath.ZoomSteps.MinBy(z => Math.Abs(z - s.Zoom)),
+            MirrorOpacity = (int)Math.Round(Math.Clamp(s.MirrorOpacity, 40, 100) / 10.0) * 10,
+            MirrorBounds = s.MirrorBounds is [_, _, > 0, > 0] ? s.MirrorBounds : null,
+        };
+    }
+
+    // The whole window inside the area, moved and shrunk no more than needed.
+    public static Rectangle Inside(Rectangle window, Rectangle area)
+    {
+        var w = Math.Min(window.Width, area.Width);
+        var h = Math.Min(window.Height, area.Height);
+        return new Rectangle(
+            (int)Math.Clamp((long)window.X, area.X, area.Right - w),
+            (int)Math.Clamp((long)window.Y, area.Y, area.Bottom - h), w, h);
+    }
+}

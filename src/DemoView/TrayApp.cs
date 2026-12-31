@@ -19,15 +19,17 @@ public sealed class TrayApp : ApplicationContext
     readonly System.Windows.Forms.Timer _quitOnce = new() { Interval = 2000 };
     readonly ToolStripMenuItem _hideItem, _pauseItem, _lockItem, _mirrorItem;
     readonly ToolStripMenuItem _opacityItem = new("ความทึบของหน้าต่างตัวอย่าง");
-    int _opacity = 100; // per cent
+    int _opacity; // per cent
     readonly Icon _live = TrayIcon(Color.FromArgb(60, 170, 255)), _pausedIcon = TrayIcon(Color.FromArgb(255, 150, 40)), _hiddenIcon = TrayIcon(Color.Gray);
+    readonly System.Windows.Forms.Timer _save = new() { Interval = 1000 };
     readonly List<string> _taken;
+    Settings _settings = SettingsFile.Load();
     HelpForm? _help;
     MirrorForm? _mirror;
     Rectangle _main;
     Size _output = new(1920, 1080);
     string _state = "";
-    bool _hidden, _paused, _lock = true, _mouseKept;
+    bool _hidden, _paused, _lock, _mouseKept;
     Size? _preview;
     double _zoom;
     OutputForm? _form;
@@ -39,7 +41,8 @@ public sealed class TrayApp : ApplicationContext
     public TrayApp(Options options)
     {
         _options = options;
-        (_preview, _zoom) = (options.Preview, options.Zoom);
+        (_preview, _zoom) = (options.Preview, options.Zoom ?? _settings.Zoom);
+        (_lock, _opacity) = (_settings.LockMouse, _settings.MirrorOpacity);
         _ui.CreateControl();
         _ = _ui.Handle; // so BeginInvoke works from the view thread
 
@@ -51,6 +54,7 @@ public sealed class TrayApp : ApplicationContext
             _opacityItem.DropDownItems.Add(new ToolStripMenuItem(percent + "%" + (percent == 100 ? " (ทึบ)" : percent == 40 ? " (จางที่สุด)" : ""), null, (_, _) => SetOpacity(percent)) { Tag = percent });
         BuildMenu();
         _taken = AddKeys();
+        _save.Tick += (_, _) => SaveNow();
         _mouse.Tick += (_, _) => KeepMouse();
         _quitOnce.Tick += (_, _) => { _quitOnce.Stop(); Balloon("ถ้าต้องการออกจากโปรแกรม ให้กด Ctrl+Alt+X สองครั้งติดกัน"); };
         _restart.Tick += (_, _) => { _restart.Stop(); StartView(false); };
@@ -60,6 +64,7 @@ public sealed class TrayApp : ApplicationContext
         _ui.BeginInvoke(() =>
         {
             StartView(true);
+            if (!_closing && _settings.Mirror && _preview == null) ToggleMirror();
             if (!_closing && _taken.Count > 0) Balloon("ปุ่มลัดถูกโปรแกรมอื่นใช้อยู่: " + string.Join(", ", _taken) + "\nใช้เมนูที่ไอคอนนี้แทนได้");
         });
     }
@@ -113,6 +118,8 @@ public sealed class TrayApp : ApplicationContext
         _zoom = zoom;
         if (_loop != null) _loop.Zoom = zoom;
         ShowZoom();
+        _settings = _settings with { Zoom = zoom }; // here only: --zoom is for one run
+        Remember();
     }
 
     void ShowZoom()
@@ -143,8 +150,15 @@ public sealed class TrayApp : ApplicationContext
     {
         if (_mirror == null)
         {
-            _mirror = new MirrorForm(_icon.Icon!);
-            _mirror.VisibleChanged += (_, _) => { if (!_closing) ShowState(); };
+            Rectangle? last = _settings.MirrorBounds is [var x, var y, var w, var h] ? new Rectangle(x, y, w, h) : null;
+            _mirror = new MirrorForm(_icon.Icon!, _output, last);
+            _mirror.Placed += Remember;
+            _mirror.VisibleChanged += (_, _) =>
+            {
+                if (_closing) return;
+                ShowState();
+                Remember();
+            };
         }
         if (_mirror.Visible) _mirror.Hide();
         else if (_mirror.LeftOut) _mirror.Show();
@@ -155,6 +169,7 @@ public sealed class TrayApp : ApplicationContext
     {
         _opacity = percent;
         UpdateMirror();
+        Remember();
     }
 
     void UpdateMirror()
@@ -175,6 +190,27 @@ public sealed class TrayApp : ApplicationContext
         _lock = !_lock;
         ShowState();
         KeepMouse();
+        Remember();
+    }
+
+    // Written a second after the last change, so that nothing is lost when
+    // Windows shuts down, and a row of changes is written once.
+    void Remember()
+    {
+        _settings = _settings with
+        {
+            LockMouse = _lock, MirrorOpacity = _opacity,
+            Mirror = _mirror?.Visible ?? _settings.Mirror,
+            MirrorBounds = _mirror is { } m ? [m.Left, m.Top, m.Width, m.Height] : _settings.MirrorBounds,
+        };
+        _save.Stop();
+        _save.Start();
+    }
+
+    void SaveNow()
+    {
+        _save.Stop();
+        SettingsFile.Save(_settings);
     }
 
     // The mouse stays on the main screen while the picture is on the extra one.
@@ -306,6 +342,7 @@ public sealed class TrayApp : ApplicationContext
         _closing = true;
         _restart.Stop();
         _quitOnce.Stop();
+        if (_save.Enabled) SaveNow();
         _help?.Close();
         SystemEvents.DisplaySettingsChanged -= OnDisplayChanged;
         StopView();

@@ -47,5 +47,23 @@ Equal(3.0, ViewMath.Step(3, +1), "up stays at the top");
 Equal(1.5, ViewMath.Step(2, -1), "down from 2");
 Equal(1.0, ViewMath.Step(1, -1), "down stays at 1");
 
+// ---- settings ----
+var kept = new Settings { Zoom = 1.5, LockMouse = false, Mirror = true, MirrorOpacity = 60, MirrorBounds = [10, 20, 480, 270] };
+var back = Settings.FromJson(kept.ToJson());
+Equal((1.5, false, true, 60, "10,20,480,270"), (back.Zoom, back.LockMouse, back.Mirror, back.MirrorOpacity, string.Join(",", back.MirrorBounds!)), "settings: written and read back");
+Equal(new Settings(), Settings.FromJson("{}"), "settings: an empty file gives the usual ones");
+Equal(new Settings(), Settings.FromJson("{\"Unknown\": 5}"), "settings: names from another version are ignored");
+var odd = Settings.FromJson("{\"Zoom\": 99, \"MirrorOpacity\": 0, \"MirrorBounds\": [1, 2, 0, 5]}");
+Equal((3.0, 40), (odd.Zoom, odd.MirrorOpacity), "settings: values out of range are corrected");
+True(odd.MirrorBounds == null, "settings: a window without a size is ignored");
+Equal(1.25, Settings.FromJson("{\"Zoom\": 1.3}").Zoom, "settings: zoom goes to the nearest step");
+Equal(100, Settings.FromJson("{\"MirrorOpacity\": 97}").MirrorOpacity, "settings: opacity goes to the nearest step");
+var area = new System.Drawing.Rectangle(0, 0, 1920, 1040);
+System.Drawing.Rectangle Box(int x, int y, int w, int h) => new(x, y, w, h);
+Equal(Box(100, 100, 480, 270), Settings.Inside(Box(100, 100, 480, 270), area), "mirror inside stays");
+Equal(Box(1440, 100, 480, 270), Settings.Inside(Box(2500, 100, 480, 270), area), "mirror on the extra screen comes back");
+Equal(Box(0, 770, 480, 270), Settings.Inside(Box(-300, 5000, 480, 270), area), "mirror far away comes back");
+Equal(Box(0, 0, 1920, 1040), Settings.Inside(Box(int.MaxValue, int.MinValue, 9000, 9000), area), "mirror larger than the screen is shrunk");
+
 Console.WriteLine($"{passed} passed, {failed} failed");
 return failed == 0 ? 0 : 1;
