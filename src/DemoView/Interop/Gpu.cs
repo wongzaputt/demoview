@@ -11,7 +11,7 @@ public struct TextureDesc
 
 // The little of Direct3D 11 this program needs: one picture (the main screen)
 // drawn on one swap chain (the extra screen). Used from one thread only.
-public sealed unsafe class Gpu : IDisposable
+public sealed unsafe partial class Gpu : IDisposable
 {
     public const uint FormatBgra8 = 87; // DXGI_FORMAT_B8G8R8A8_UNORM
 
@@ -113,6 +113,16 @@ public sealed unsafe class Gpu : IDisposable
                 [unroll] for (int x = 0; x < 4; x++)
                     sum += pic.SampleLevel(smp, i.uv + ((float2(x, y) + 0.5) / 4 - 0.5) * size, 0).rgb;
             return marked(sum / 16, i.uv);
+        }
+        // For the recording: brightness, and colour at half the size. BT.709,
+        // 16 to 235, as MediaWriter says in the file.
+        float bright(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }
+        float4 light(P i) : SV_Target { return (16 + 219 * bright(pic.Load(int3(i.pos.xy, 0)).rgb)) / 255; }
+        float4 tint(P i) : SV_Target
+        {
+            float3 c = pic.Sample(smp, i.uv).rgb;
+            float y = bright(c);
+            return float4((128 + 224 * (c.b - y) / 1.8556) / 255, (128 + 224 * (c.r - y) / 1.5748) / 255, 0, 1);
         }
         float4 ps(P i) : SV_Target { return marked(pic.Sample(smp, i.uv).rgb, i.uv); }
         """;
@@ -337,11 +347,9 @@ public sealed unsafe class Gpu : IDisposable
     // cannot be seen right now (locked PC, screen off).
     public bool Draw(in View v, in Marks marks)
     {
-        // Whole-number zoom: nearest pixel keeps text sharp. In between: smooth.
-        var sampler = Math.Abs(v.Zoom - Math.Round(v.Zoom)) < 0.001 ? _sharp : _smooth;
         // Smaller than the original: averaged, or thin lines would vanish.
         if (v.Zoom < 0.999) Render(v, marks, _target, 1, _psSmall, _smooth);
-        else Render(v, marks, _target, 1, _ps, sampler);
+        else Render(v, marks, _target, 1, _ps, SamplerFor(v));
         var hr = Present(_swap, 1);
         Com.Check(hr, "Present"); // the graphics card was removed or reset
         if (_mirror != 0)
@@ -353,12 +361,13 @@ public sealed unsafe class Gpu : IDisposable
         return hr != occluded;
     }
 
+    // Whole-number zoom: nearest pixel keeps text sharp. In between: smooth.
+    nint SamplerFor(in View v) => Math.Abs(v.Zoom - Math.Round(v.Zoom)) < 0.001 ? _sharp : _smooth;
+
     static int Present(nint swap, uint interval) => ((delegate* unmanaged[Stdcall]<nint, uint, uint, int>)Com.Table(swap)[8])(swap, interval, 0);
 
-    void Render(in View v, in Marks marks, nint target, float scale, nint shader, nint sampler)
+    void Render(in View v, in Marks marks, nint target, float scale, nint shader, nint sampler, float x = 0, float y = 0)
     {
-        var c = _context;
-        var t = Com.Table(c);
         double w = _frozen != 0 ? _frozenWidth : PictureWidth, h = _frozen != 0 ? _frozenHeight : PictureHeight;
         var part = new Part
         {
@@ -368,15 +377,26 @@ public sealed unsafe class Gpu : IDisposable
         };
         (part.Marks.W, part.Marks.H, part.Marks.Soft) = (v.DstW, v.DstH, 1.5f * scale);
         part.Marks.Line = Math.Max(marks.Line, scale); // not thinner than a pixel of the mirror
-        ((delegate* unmanaged[Stdcall]<nint, nint, uint, void*, void*, uint, uint, void>)t[48])(c, _constants, 0, null, &part, 0, 0);
+        var vp = new Viewport { X = x + v.DstX / scale, Y = y + v.DstY / scale, W = v.DstW / scale, H = v.DstH / scale, Far = 1 };
+        Clear(target);
+        Paint(part, target, vp, shader, sampler, _frozenView != 0 ? _frozenView : _pictureView);
+    }
 
+    void Clear(nint target)
+    {
         var black = stackalloc float[4] { 0, 0, 0, 1 };
-        nint constants = _constants, pic = _frozenView != 0 ? _frozenView : _pictureView;
-        var vp = new Viewport { X = v.DstX / scale, Y = v.DstY / scale, W = v.DstW / scale, H = v.DstH / scale, Far = 1 };
+        ((delegate* unmanaged[Stdcall]<nint, nint, float*, void>)Com.Table(_context)[50])(_context, target, black);
+    }
+
+    void Paint(Part part, nint target, Viewport vp, nint shader, nint sampler, nint pic)
+    {
+        var c = _context;
+        var t = Com.Table(c);
+        var constants = _constants;
+        ((delegate* unmanaged[Stdcall]<nint, nint, uint, void*, void*, uint, uint, void>)t[48])(c, _constants, 0, null, &part, 0, 0);
 
         // A flip-model swap chain lets go of the target at every Present, so it is set each time.
         ((delegate* unmanaged[Stdcall]<nint, uint, nint*, nint, void>)t[33])(c, 1, &target, 0);
-        ((delegate* unmanaged[Stdcall]<nint, nint, float*, void>)t[50])(c, target, black);
         ((delegate* unmanaged[Stdcall]<nint, uint, Viewport*, void>)t[44])(c, 1, &vp);
         ((delegate* unmanaged[Stdcall]<nint, int, void>)t[24])(c, 4); // triangle list
         ((delegate* unmanaged[Stdcall]<nint, nint, nint*, uint, void>)t[11])(c, _vs, null, 0);
@@ -391,6 +411,8 @@ public sealed unsafe class Gpu : IDisposable
     public void Dispose()
     {
         if (_context != 0) ((delegate* unmanaged[Stdcall]<nint, void>)Com.Table(_context)[110])(_context); // ClearState
+        SetRecording(default);
+        Com.Release(ref _psLight); Com.Release(ref _psTint);
         Unfreeze();
         Com.Release(ref _black); Com.Release(ref _pictureView); Com.Release(ref _picture);
         Com.Release(ref _sharp); Com.Release(ref _smooth); Com.Release(ref _constants);

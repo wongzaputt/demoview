@@ -19,15 +19,19 @@ public sealed class TrayApp : ApplicationContext
     readonly System.Windows.Forms.Timer _quitOnce = new() { Interval = 2000 };
     readonly ToolStripMenuItem _hideItem, _pauseItem, _lockItem, _mirrorItem;
     readonly ToolStripMenuItem _opacityItem = new("ความทึบของหน้าต่างตัวอย่าง");
-    readonly ToolStripMenuItem _smoothItem = new("ความนุ่มของการเลื่อน"), _quietItem, _awakeItem, _screenItem = new("จอเสริมที่ใช้"), _showItem = new("แสดงอะไร"), _colorItem = new("สีของวงรอบเมาส์"), _ringItem, _clicksItem, _quitItem;
+    readonly ToolStripMenuItem _smoothItem = new("ความนุ่มของการเลื่อน"), _quietItem, _awakeItem, _screenItem = new("จอเสริมที่ใช้"), _showItem = new("แสดงอะไร"), _colorItem = new("สีของวงรอบเมาส์"), _ringItem, _clicksItem, _quitItem, _recordItem, _microphoneItem = new("ไมโครโฟน");
     nint _only; // the window that is shown; 0 = the whole main screen
     int _opacity; // per cent
     readonly Icon _live = TrayIcon(Color.FromArgb(60, 170, 255)), _pausedIcon = TrayIcon(Color.FromArgb(255, 150, 40)), _hiddenIcon = TrayIcon(Color.Gray);
+    readonly Icon _liveRec = TrayIcon(Color.FromArgb(60, 170, 255), true), _pausedRec = TrayIcon(Color.FromArgb(255, 150, 40), true), _hiddenRec = TrayIcon(Color.Gray, true);
     readonly System.Windows.Forms.Timer _save = new() { Interval = 1000 };
     Settings _settings = SettingsFile.Load();
     Dictionary<string, Chord?> _chords;
     HelpForm? _help;
     KeysForm? _keysForm;
+    Recorder? _recorder; // until its file is finished
+    bool _finishing;
+    readonly System.Windows.Forms.Timer _clock = new() { Interval = 1000 };
     MirrorForm? _mirror;
     Rectangle _main;
     Size _output = new(1920, 1080);
@@ -61,6 +65,8 @@ public sealed class TrayApp : ApplicationContext
         _clicksItem = new("แสดงการคลิกให้ผู้ชม", null, (_, _) => SetMarks(_settings with { Clicks = !_settings.Clicks }));
         foreach (var (name, color) in new[] { ("เหลือง", 0), ("แดง", 1), ("เขียว", 2), ("ฟ้า", 3) })
             _colorItem.DropDownItems.Add(new ToolStripMenuItem(name, null, (_, _) => SetMarks(_settings with { MarkColor = color })) { Tag = color });
+        _recordItem = new("บันทึกวิดีโอ", null, (_, _) => ToggleRecording());
+        _clock.Tick += (_, _) => ShowState();
         _quitItem = new("ออกจากโปรแกรม", null, (_, _) => Quit("menu"));
         _awakeItem = new("กันเครื่องหลับระหว่างแสดง", null, (_, _) => ToggleAwake());
         foreach (var percent in new[] { 100, 90, 80, 70, 60, 50, 40 })
@@ -73,6 +79,7 @@ public sealed class TrayApp : ApplicationContext
         _quitOnce.Tick += (_, _) => { _quitOnce.Stop(); Balloon("ถ้าต้องการออกจากโปรแกรม ให้กด " + _chords[Shortcuts.Quit] + " สองครั้งติดกัน"); };
         _restart.Tick += (_, _) => { _restart.Stop(); StartView(false); };
         SystemEvents.DisplaySettingsChanged += OnDisplayChanged;
+        SystemEvents.PowerModeChanged += OnPower;
         _icon.Visible = true;
         // After Application.Run has begun, so that Quit works from here too.
         _ui.BeginInvoke(() =>
@@ -104,8 +111,11 @@ public sealed class TrayApp : ApplicationContext
         menu.Items.AddRange(new ToolStripItem[] { _ringItem, _clicksItem, _colorItem });
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.AddRange(new ToolStripItem[] { _screenItem, _awakeItem });
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.AddRange(new ToolStripItem[] { _recordItem, _microphoneItem, new ToolStripMenuItem("เปิดโฟลเดอร์วิดีโอ", null, (_, _) => OpenVideos()) });
+        _microphoneItem.DropDownItems.Add("…");
         _screenItem.DropDownItems.Add("…"); // so that it has an arrow; filled when the menu opens
-        menu.Opening += (_, _) => { ListScreens(); ListWindows(); ShowZoom(); _keys.Retry(); };
+        menu.Opening += (_, _) => { ListScreens(); ListWindows(); ListMicrophones(); ShowZoom(); _keys.Retry(); };
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(new ToolStripMenuItem("ตั้งปุ่มลัด…", null, (_, _) => ChooseKeys()));
         menu.Items.Add(new ToolStripMenuItem("คู่มือการใช้", null, (_, _) => ShowHelp()));
@@ -127,6 +137,7 @@ public sealed class TrayApp : ApplicationContext
         _keys.Add(Shortcuts.Lock, ToggleLock);
         _keys.Add(Shortcuts.Quit, QuitKey);
         _keys.Add(Shortcuts.Ring, ToggleRing);
+        _keys.Add(Shortcuts.Record, ToggleRecording);
     }
 
     static string ZoomText(double z) => z == ViewMath.Whole ? "whole" : z.ToString("0.##", CultureInfo.InvariantCulture) + "x";
@@ -144,6 +155,85 @@ public sealed class TrayApp : ApplicationContext
     bool WholeIsSmaller => _only > 0 || ViewMath.Fit(_main.Width, _main.Height, _output.Width, _output.Height) < 0.999;
 
     void StepZoom(int direction) => SetZoom(ViewMath.Step(_zoom, direction, WholeIsSmaller));
+
+    static string VideoFolder => Environment.GetFolderPath(Environment.SpecialFolder.MyVideos) is { Length: > 0 } videos ? videos
+        : Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+
+    void ToggleRecording()
+    {
+        if (_finishing) return;
+        if (_recorder != null)
+        {
+            _finishing = true;
+            _recorder.Stop();
+            ShowState();
+            return;
+        }
+        if (_loop == null) { Balloon("ยังไม่ได้แสดงบนจอเสริม จึงยังบันทึกไม่ได้"); return; }
+        var folder = VideoFolder;
+        var file = Path.Combine(folder, $"DemoView {DateTime.Now.ToString("yyyy-MM-dd HH.mm.ss", CultureInfo.InvariantCulture)}.mp4");
+        if (Recorder.Free(folder) < 1_000_000_000) { Balloon("ที่ว่างในดิสก์เหลือไม่ถึง 1 GB จึงไม่เริ่มบันทึก"); return; }
+        var microphone = _settings.Microphone;
+        Recorder? recorder = null;
+        recorder = _recorder = new Recorder(file, Recording.VideoSize(_output), microphone == "" ? null : () => new Microphone(microphone),
+            (news, text) => _ui.BeginInvoke(() => { if (ReferenceEquals(recorder, _recorder)) OnRecorder(news, text); }));
+        _loop.Recorder = recorder;
+        _clock.Start();
+        ShowState();
+    }
+
+    void OnRecorder(Recorder.News news, string text)
+    {
+        if (_closing) return;
+        if (news == Recorder.News.NoMicrophone) { Balloon("ไม่มีเสียงจากไมโครโฟน ยังบันทึกภาพต่อ\nตรวจว่าไมค์ต่ออยู่ และ Windows อนุญาตให้โปรแกรมใช้ไมค์"); return; }
+        if (news == Recorder.News.MicrophoneBack) { Balloon("ไมโครโฟนกลับมาแล้ว บันทึกเสียงต่อ"); return; }
+        var name = Path.GetFileName(_recorder!.File);
+        _recorder = null;
+        _finishing = false;
+        _clock.Stop();
+        if (_loop != null) _loop.Recorder = null;
+        ShowState();
+        Balloon(news switch
+        {
+            Recorder.News.Saved => $"บันทึกวิดีโอแล้ว: {name}\nอยู่ในโฟลเดอร์วิดีโอ",
+            Recorder.News.DiskFull => $"ดิสก์ใกล้เต็ม จึงหยุดบันทึก ส่วนที่อัดไว้อยู่ใน {name}",
+            _ => "บันทึกวิดีโอไม่ได้หรือหยุดกลางคัน ส่วนที่อัดไว้แล้วอาจยังเปิดดูได้\n" + text,
+        });
+    }
+
+    void ListMicrophones()
+    {
+        var all = Microphone.All();
+        var wanted = _settings.Microphone;
+        void Choose(string? id)
+        {
+            _settings = _settings with { Microphone = id };
+            Remember();
+        }
+        var items = new List<ToolStripItem>
+        {
+            new ToolStripMenuItem("ตามที่ Windows ตั้งไว้", null, (_, _) => Choose(null)) { Checked = wanted == null },
+            new ToolStripMenuItem("ไม่บันทึกเสียง", null, (_, _) => Choose("")) { Checked = wanted == "" },
+            new ToolStripSeparator(),
+        };
+        foreach (var (id, name) in all) items.Add(new ToolStripMenuItem(name.Replace("&", "&&"), null, (_, _) => Choose(id)) { Checked = id == wanted });
+        if (!string.IsNullOrEmpty(wanted) && all.All(m => m.Id != wanted)) items.Add(new ToolStripMenuItem("ไมค์ที่เลือกไว้ (ไม่ได้ต่ออยู่)") { Checked = true, Enabled = false });
+        foreach (var old in _microphoneItem.DropDownItems.Cast<ToolStripItem>().ToList()) old.Dispose();
+        _microphoneItem.DropDownItems.AddRange(items.ToArray());
+        _microphoneItem.Enabled = _recorder == null;
+    }
+
+    static void OpenVideos()
+    {
+        try { Process.Start(new ProcessStartInfo(VideoFolder) { UseShellExecute = true })?.Dispose(); }
+        catch (System.ComponentModel.Win32Exception e) { Log.Write("Folder not opened: " + e.NativeErrorCode); }
+    }
+
+    // Asleep, nothing is recorded: hours of a still picture are no use.
+    void OnPower(object? sender, PowerModeChangedEventArgs e)
+    {
+        if (e.Mode == PowerModes.Suspend) _ui.BeginInvoke(() => { if (_recorder != null && !_finishing) ToggleRecording(); });
+    }
 
     void ToggleRing() => SetMarks(_settings with { Ring = !_settings.Ring });
 
@@ -248,11 +338,12 @@ public sealed class TrayApp : ApplicationContext
         Remember();
     }
 
-    // Only while the audience is looking: hidden or waiting, the PC may sleep.
+    // Only while the audience is looking or a video is recorded: hidden or
+    // waiting, the PC may sleep.
     void KeepAwake()
     {
         _awakeItem.Checked = _settings.KeepAwake;
-        Native.KeepAwake(_settings.KeepAwake && !_hidden && _preview == null && _form != null && !_closing);
+        Native.KeepAwake(_settings.KeepAwake && !_closing && (_recorder != null || (!_hidden && _preview == null && _form != null)));
     }
 
     Motion MotionNow => new(Motion.Levels[_settings.Smooth], _settings.QuietZone);
@@ -333,7 +424,7 @@ public sealed class TrayApp : ApplicationContext
         if (_mirror == null) return;
         _mirror.Opacity = _opacity / 100.0;
         var live = _mirror.Visible && !_hidden && _loop != null && _preview == null;
-        _mirror.ShowPicture(live, _output, _hidden ? "ซ่อนอยู่ ผู้ชมเห็นหน้าจอที่อยู่ข้างหลัง" : "ยังไม่ได้แสดงบนจอเสริม", _hidden ? "ซ่อนอยู่" : _paused ? "หยุดภาพอยู่" : live ? (_only == 0 ? "แสดงสด" : _only == ViewLoop.NoWindow ? "จอดำ ไม่มีหน้าต่างที่เลือก" : "แสดงสด เฉพาะหน้าต่าง") : "รอจอเสริม");
+        _mirror.ShowPicture(live, _output, _hidden ? "ซ่อนอยู่ ผู้ชมเห็นหน้าจอที่อยู่ข้างหลัง" : "ยังไม่ได้แสดงบนจอเสริม", (_hidden ? "ซ่อนอยู่" : _paused ? "หยุดภาพอยู่" : live ? (_only == 0 ? "แสดงสด" : _only == ViewLoop.NoWindow ? "จอดำ ไม่มีหน้าต่างที่เลือก" : "แสดงสด เฉพาะหน้าต่าง") : "รอจอเสริม") + (_recorder != null ? " • กำลังบันทึกวิดีโอ" : ""));
         if (_loop != null) _loop.Mirror = live ? _mirror.Picture : 0;
     }
 
@@ -422,6 +513,7 @@ public sealed class TrayApp : ApplicationContext
         _pauseItem.ShortcutKeyDisplayString = Text(Shortcuts.Pause);
         _lockItem.ShortcutKeyDisplayString = Text(Shortcuts.Lock);
         _ringItem.ShortcutKeyDisplayString = Text(Shortcuts.Ring);
+        _recordItem.ShortcutKeyDisplayString = Text(Shortcuts.Record);
         _quitItem.ShortcutKeyDisplayString = Text(Shortcuts.Quit) is { } quit ? quit + " สองครั้ง" : null;
         _zoomItems.Find(i => (double)i.Tag! == 1)!.ShortcutKeyDisplayString = Text(Shortcuts.ZoomReset);
     }
@@ -466,6 +558,7 @@ public sealed class TrayApp : ApplicationContext
         _loop = new ViewLoop(form.Handle, main.Bounds, output.Size, _zoom, MotionNow, MarksNow, _paused, _hidden, _options.Pattern, _only,
             w => _ui.BeginInvoke(() => { if (ReferenceEquals(form, _form)) WindowGone(w); }),
             e => _ui.BeginInvoke(() => { if (ReferenceEquals(form, _form)) OnFailed(e); }));
+        _loop.Recorder = _recorder;
         Status($"จอหลัก {main.Bounds.Width}x{main.Bounds.Height} → {(_preview != null ? "จำลอง" : "จอเสริม")} {output.Width}x{output.Height}");
         KeepMouse();
     }
@@ -523,8 +616,13 @@ public sealed class TrayApp : ApplicationContext
     {
         (_hideItem.Checked, _pauseItem.Checked, _lockItem.Checked) = (_hidden, _paused, _lock);
         _status.Text = _state;
-        _icon.Icon = _hidden ? _hiddenIcon : _paused ? _pausedIcon : _live;
-        var tip = "DemoView — " + (_hidden ? "ซ่อนอยู่ — " : "") + (_only == 0 ? "" : _only == ViewLoop.NoWindow ? "จอดำ ไม่มีหน้าต่างที่เลือก — " : "เฉพาะหน้าต่าง — ") + (_paused ? "หยุดภาพอยู่ — " : "") + _state;
+        var rec = _recorder != null;
+        _icon.Icon = _hidden ? (rec ? _hiddenRec : _hiddenIcon) : _paused ? (rec ? _pausedRec : _pausedIcon) : rec ? _liveRec : _live;
+        var time = rec ? _recorder!.Elapsed.ToString(_recorder.Elapsed.TotalHours >= 1 ? @"h\:mm\:ss" : @"m\:ss", CultureInfo.InvariantCulture) : "";
+        _recordItem.Checked = rec;
+        _recordItem.Enabled = !_finishing;
+        _recordItem.Text = _finishing ? "กำลังปิดไฟล์วิดีโอ…" : rec ? "หยุดบันทึกวิดีโอ  " + time : "บันทึกวิดีโอ";
+        var tip = "DemoView — " + (rec ? $"กำลังบันทึก {time} — " : "") + (_hidden ? "ซ่อนอยู่ — " : "") + (_only == 0 ? "" : _only == ViewLoop.NoWindow ? "จอดำ ไม่มีหน้าต่างที่เลือก — " : "เฉพาะหน้าต่าง — ") + (_paused ? "หยุดภาพอยู่ — " : "") + _state;
         _icon.Text = tip.Length > 120 ? tip[..120] : tip;
         UpdateMirror();
         KeepAwake();
@@ -542,7 +640,12 @@ public sealed class TrayApp : ApplicationContext
         _help?.Close();
         _keysForm?.Close();
         SystemEvents.DisplaySettingsChanged -= OnDisplayChanged;
+        SystemEvents.PowerModeChanged -= OnPower;
+        _clock.Stop();
+        _recorder?.Stop();
         StopView();
+        // Its thread finishes the file even when this takes longer.
+        if (_recorder?.Wait(10_000) == false) Log.Write("Still finishing the video");
         _mirror?.Dispose();
         _keys.Dispose();
         _icon.Visible = false;
@@ -552,7 +655,8 @@ public sealed class TrayApp : ApplicationContext
     }
 
     // Two screens, the small one lit: blue live, orange paused, grey hidden. Drawn here: no file to ship.
-    static Icon TrayIcon(Color lit)
+    // A red dot while a video is recorded.
+    static Icon TrayIcon(Color lit, bool recording = false)
     {
         using var bmp = new Bitmap(32, 32);
         using (var g = Graphics.FromImage(bmp))
@@ -564,6 +668,12 @@ public sealed class TrayApp : ApplicationContext
             g.DrawRectangle(edge, 1, 3, 24, 17);
             g.FillRectangle(light, 13, 14, 17, 13);
             g.DrawRectangle(edge, 13, 14, 17, 13);
+            if (recording)
+            {
+                g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                g.FillEllipse(Brushes.White, 0, 13, 18, 18);
+                g.FillEllipse(Brushes.Red, 2, 15, 14, 14);
+            }
         }
         return Icon.FromHandle(bmp.GetHicon()); // lives as long as the program
     }

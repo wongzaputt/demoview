@@ -157,6 +157,40 @@ Equal(0, clicks.Count, "clicks: gone after half a second");
 Equal((32.0, 64.0, 32.0), (MarkStyle.Radius(1080, 1), MarkStyle.Radius(1080, 4), MarkStyle.Radius(1080, 0.5)), "ring: its size");
 Equal((0, 2), (Settings.FromJson("{\"MarkColor\": 9}").MarkColor, Settings.FromJson("{\"MarkColor\": 2}").MarkColor), "ring: colour is corrected");
 
+// ---- recording ----
+Equal(new System.Drawing.Size(1920, 1080), Recording.VideoSize(new(1920, 1080)), "video: full HD stays");
+Equal(new System.Drawing.Size(1920, 804), Recording.VideoSize(new(3440, 1440)), "video: wide");
+Equal(new System.Drawing.Size(1366, 768), Recording.VideoSize(new(1366, 768)), "video: never enlarged");
+Equal(new System.Drawing.Size(608, 1080), Recording.VideoSize(new(1080, 1920)), "video: upright");
+for (var i = 0L; i < 200000; i += 997) Equal(i, Recording.PictureAt(Recording.TimeOf(i) + 1), "video: picture number and time");
+var sound = new short[480];
+for (var i = 0; i < 480; i++) sound[i] = (short)(i * 10);
+var longer = new short[482];
+Recording.Stretch(sound, longer);
+Equal((0, 4790), (longer[0], longer[481]), "sound: stretched from end to end");
+var track = new SoundTrack(48000);
+Equal((960, 0, 480), track.Next(960, 480), "sound: begins with silence");
+Equal((0, 0, 480), track.Next(1440, 480), "sound: goes on");
+Equal((48000, 0, 480), track.Next(1920 + 48000, 480), "sound: a hole is filled");
+Equal((0, 480, 0), track.Next(0, 480), "sound: what is far too late is left out");
+Equal(500, track.FillTo(track.Written + 500), "sound: silence while nothing comes");
+Equal(0, track.FillTo(0), "sound: never back in time");
+Equal((0, 100, 380), new SoundTrack(48000).Next(-100, 480), "sound: before the start");
+foreach (var wrong in new[] { -300, -60, 60, 300 }) // millionths; an hour each
+{
+    var clock = new SoundTrack(48000);
+    double worst = 0;
+    var most = 0;
+    for (var i = 0L; i < 360000; i++)
+    {
+        var at = i * 480 * (1 + wrong / 1e6);
+        var (hole, skip, length) = clock.Next((long)at + chance.Next(-50, 50), 480);
+        if (i > 0) most = Math.Max(most, Math.Abs(length - 480) + hole + skip);
+        worst = Math.Max(worst, Math.Abs(clock.Written - (at + 480)));
+    }
+    True(worst < 480 && most <= 2, $"sound: a clock wrong by {wrong} stays within 10 ms, was {worst / 48:F1} ms, {most}");
+}
+
 var area = new System.Drawing.Rectangle(0, 0, 1920, 1040);
 System.Drawing.Rectangle Box(int x, int y, int w, int h) => new(x, y, w, h);
 Equal(Box(100, 100, 480, 270), Settings.Inside(Box(100, 100, 480, 270), area), "mirror inside stays");

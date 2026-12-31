@@ -57,6 +57,11 @@ only one runs at a time and it locks its files.
   program has one (by asking for it for a moment). `KeysForm.cs` is "ตั้งปุ่มลัด…".
 - `src/DemoView.Core/Marks.cs` — ring and clicks: sizes and time. Drawn by the pixel shader in `Gpu.cs`
   over the picture, so neither is ever on the main screen.
+- `src/DemoView/Recorder.cs` — one recording, with two threads of its own (pictures, sound). It outlives
+  the view thread. `Interop/GpuRecording.cs` makes the pictures, `Interop/Microphone.cs` is WASAPI,
+  `Interop/MediaWriter.cs` is Media Foundation (H.264, AAC, fragmented MP4).
+- `src/DemoView.Core/Recording.cs` — video size, picture times, and `SoundTrack`: keeps the sound with
+  the picture although the microphone's clock is never exactly right. Pure arithmetic.
 - `src/DemoView/HelpForm.cs` — "คู่มือการใช้": every hotkey in Thai. Keep it, the README and
   `Shortcuts.All` in step.
 - `src/DemoView/MirrorForm.cs` — small window on the main screen with what the audience sees.
@@ -88,6 +93,11 @@ only one runs at a time and it locks its files.
 - Paused must never show the live screen: a restart while paused shows black until Ctrl+Alt+P.
 - One window chosen: nothing else may ever reach the extra screen. Closed or not to be captured:
   black, never back to the whole screen by itself. Every change goes black first, then prepares.
+- Recording: the file adds up the lengths of the pictures and of the sound, it does not keep their
+  times. A hole in either moves everything after it. So every picture lasts until the next one, and
+  missing sound is written as silence. After any change measure the offset in a finished file.
+- The view thread never waits for the recording: a picture too many is left out.
+- Test recordings hold the room's sound and perhaps the screen: use `--pattern`, delete them, never commit.
 - `Gpu.Marks` has the same order as the constants in the shader.
 - The chosen window is not remembered either: another start, another window handle.
 - Paused and hidden are never remembered: a start must not give a black or missing picture.
@@ -153,6 +163,15 @@ more extra screens.**
 - **Not tested:** real programs (Office, browsers) as the chosen window, Windows before 24H2, swapped mouse buttons.
 - The owner tried the published 0.8.0: works well. Which programs were shown was not said.
 
+0.8.0 was released as v0.8.0 on 31 Dec 2026.
+
+0.9.0, not released: recording. Measured in finished files, with a flashing window and a simulated
+microphone whose clock was wrong by 0.1%: picture and sound within 30 ms, also after 8 minutes. Also checked: the real
+microphone (its times fit within 1 ms), microphone lost and back, extra screen lost, hidden, paused, killed
+half way (the file opens, about 1 s lost), stopped at once, quit while recording, the encoder without the
+graphics card, colours. Drawing stays at 120 pictures a second. **Not tested:** a full disk, sleep while
+recording, editing programs. The owner tried it: works well.
+
 `.github/workflows/build.yml` checks and builds every push to main and every pull request. To
 release: set `DvVersion` in `Directory.Build.props`, commit, then push the tag `v` + that version;
 the workflow makes the GitHub Release with `DemoView.exe`.
@@ -162,9 +181,7 @@ without a message, look at `CaptureSession.cs` first, and at the last log line.
 
 ## Next
 
-Phases 2 and 3 are done. Nothing is agreed after them.
-
-Later (an idea of the owner, not agreed in detail): record the extra screen's picture with the
-microphone, for demonstration videos.
+Phases 2 and 3 and recording are done. Nothing is agreed after them. Left out of recording on purpose: the sound of
+programs, a camera, cutting.
 
 Start a phase only after the owner has tried the one before it on real screens.

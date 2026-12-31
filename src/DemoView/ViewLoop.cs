@@ -17,6 +17,7 @@ public sealed class ViewLoop
     volatile bool _stop, _paused, _hidden;
     volatile Motion _motion;
     volatile MarkStyle _marks;
+    volatile Recorder? _recorder;
     nint _mirror, _only;
     readonly Action<nint> _gone;
     double _zoom;
@@ -34,6 +35,9 @@ public sealed class ViewLoop
 
     // The ring around the mouse and the clicks.
     public MarkStyle Marks { set => _marks = value; }
+
+    // Gets the audience's picture too; null = no recording.
+    public Recorder? Recorder { set => _recorder = value; }
 
     // A window on the main screen that shows the same picture; 0 = none.
     public nint Mirror { set => Volatile.Write(ref _mirror, value); }
@@ -109,6 +113,7 @@ public sealed class ViewLoop
         View view = default, shown = default;
         bool frozen = false, dirty = false;
         nint mirror = 0;
+        Recorder? recorder = null;
         var clicks = new Clicks();
         Gpu.Marks marks = default, shownMarks = default;
         var held = Native.MouseButtons();
@@ -118,6 +123,12 @@ public sealed class ViewLoop
             {
                 gpu.SetMirror(mirror = wanted);
                 dirty = true;
+            }
+
+            if (_recorder is var record && record != recorder)
+            {
+                recorder = record;
+                gpu.SetRecording(recorder?.Size ?? default);
             }
 
             if (Volatile.Read(ref _only) is var window && (source == null || window != only))
@@ -193,6 +204,11 @@ public sealed class ViewLoop
             held = buttons;
             if (!frozen) marks = Marked(view, style, under && style.Ring && Native.PointerVisible(), mouseX, mouseY, clicks);
             dirty |= (fresh && !frozen) || view != shown || !marks.Same(shownMarks);
+            if (recorder != null)
+            {
+                while (gpu.TakeRecorded(recorder.Spare, out var number, out var picture)) recorder.Add(number, picture);
+                if (recorder.Due(out var next)) gpu.Record(view, marks, next, _hidden);
+            }
             if (_hidden)
             {
                 dirty = true;

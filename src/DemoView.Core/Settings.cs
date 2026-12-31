@@ -17,6 +17,7 @@ public sealed record Settings
     public bool Clicks { get; init; } = true;
     public int MarkColor { get; init; }            // index in MarkStyle.Colors
     public Dictionary<string, string>? Keys { get; init; } // changed hotkeys only: see Shortcuts
+    public string? Microphone { get; init; }       // its id; null = the one Windows uses, "" = no sound
     public bool Mirror { get; init; }
     public int MirrorOpacity { get; init; } = 100; // per cent
     public int[]? MirrorBounds { get; init; }      // x, y, width, height; null = the usual place
