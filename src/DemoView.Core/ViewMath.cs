@@ -10,6 +10,10 @@ public static class ViewMath
 {
     public static readonly double[] ZoomSteps = [1, 1.25, 1.5, 2, 3];
 
+    // A zoom of its own: made smaller until everything is visible. Only useful
+    // where the main screen has more pixels than the extra one.
+    public const double Whole = 0;
+
     // mouseX/mouseY are measured from the main screen's top left corner.
     // The view is centred on the mouse and stops at the edges and corners.
     public static View Compute(int mainW, int mainH, int outW, int outH, double zoom, double mouseX, double mouseY)
@@ -29,7 +33,11 @@ public static class ViewMath
     // An extra screen with more pixels than the main one: enlarge just enough
     // to fill it in one direction; the rest is a black border.
     public static double Effective(int mainW, int mainH, int outW, int outH, double zoom) =>
-        Math.Max(zoom, Math.Min((double)outW / mainW, (double)outH / mainH));
+        Math.Max(zoom, Fit(mainW, mainH, outW, outH)); // Whole is below any fit
+
+    // The zoom at which everything is just visible.
+    public static double Fit(int mainW, int mainH, int outW, int outH) =>
+        Math.Min((double)outW / mainW, (double)outH / mainH);
 
     static double Place(double mouse, double size, double whole, double zoom)
     {
@@ -39,9 +47,14 @@ public static class ViewMath
         return Math.Clamp(at, 0, whole - size);
     }
 
+    // Two equal screens: Whole and 1 are the same picture, so it counts as 1.
+    public static double Known(double zoom, bool wholeIsSmaller) => zoom < 1 && !wholeIsSmaller ? 1 : zoom;
+
     // The next zoom step up (+1) or down (-1); stays at the ends.
-    public static double Step(double zoom, int direction)
+    public static double Step(double zoom, int direction, bool wholeIsSmaller = false)
     {
+        zoom = Known(zoom, wholeIsSmaller);
+        if (direction < 0 && zoom < 1.001 && wholeIsSmaller) return Whole;
         if (direction > 0)
         {
             foreach (var z in ZoomSteps) if (z > zoom + 0.001) return z;

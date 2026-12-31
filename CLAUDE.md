@@ -52,13 +52,22 @@ only one runs at a time and it locks its files.
 - `src/DemoView/TrayApp.cs` — tray menu, hotkeys, start/stop/restart. UI thread.
 - `src/DemoView/ViewLoop.cs` — the view thread: newest frame, mouse position, draw. Owns all
   graphics objects.
+- `src/DemoView.Core/Shortcuts.cs` — the hotkeys: actions, usual combinations, what is allowed,
+  reading and writing. `src/DemoView/Hotkeys.cs` registers them and finds out whether another
+  program has one (by asking for it for a moment). `KeysForm.cs` is "ตั้งปุ่มลัด…".
+- `src/DemoView.Core/Marks.cs` — ring and clicks: sizes and time. Drawn by the pixel shader in `Gpu.cs`
+  over the picture, so neither is ever on the main screen.
 - `src/DemoView/HelpForm.cs` — "คู่มือการใช้": every hotkey in Thai. Keep it, the README and
-  `TrayApp.AddKeys` in step.
+  `Shortcuts.All` in step.
 - `src/DemoView/MirrorForm.cs` — small window on the main screen with what the audience sees.
   `Gpu.SetMirror` draws it: a second swap chain, after the extra screen's.
 - `src/DemoView/OutputForm.cs` — the borderless window on the extra screen, or the preview.
-- `src/DemoView/Capture/ScreenSource.cs` — Windows.Graphics.Capture of the main screen.
-- `src/DemoView/Interop/` — `Gpu.cs` (Direct3D 11), `Com.cs`, `Native.cs` (user32, dwmapi).
+- `src/DemoView/Capture/CaptureSession.cs` — Windows.Graphics.Capture of a screen or a window.
+  `ScreenSource.cs` is the whole main screen. `WindowSource.cs` is one window, put together from
+  its own capture and one for each of its dialogs and menus. `BlankSource.cs` is black.
+- `src/DemoView/Interop/AppWindows.cs` — the list of windows, and which belong to one.
+- `src/DemoView/Interop/` — `Gpu.cs` (Direct3D 11), `Com.cs`, `Native.cs` (user32, dwmapi),
+  `Monitors.cs` (monitor names and ids that survive a replug).
 
 ## Rules that are easy to break
 
@@ -74,8 +83,13 @@ only one runs at a time and it locks its files.
 - The preview and the mirror are excluded from capture (WDA_EXCLUDEFROMCAPTURE), or they film
   themselves. If that fails, the mirror is not shown at all.
 - Captured frames must be closed (`WinRt.CloseAndRelease`): the pool has only two.
+- Keep-awake belongs to the thread that asks for it: always from the UI thread.
 - Hotkeys: Ctrl+Alt+Q belongs to NgernKao, another program of the owner. Do not use it: quit is Ctrl+Alt+X, twice within 2 s (owner, 31 Dec 2026).
 - Paused must never show the live screen: a restart while paused shows black until Ctrl+Alt+P.
+- One window chosen: nothing else may ever reach the extra screen. Closed or not to be captured:
+  black, never back to the whole screen by itself. Every change goes black first, then prepares.
+- `Gpu.Marks` has the same order as the constants in the shader.
+- The chosen window is not remembered either: another start, another window handle.
 - Paused and hidden are never remembered: a start must not give a black or missing picture.
 - The mirror stays on the main screen, or it would cover the audience's picture.
 - Windows drops the mouse lock when another program comes to the front; a timer sets it again.
@@ -123,22 +137,32 @@ from phase 3 at the owner's wish. Medium and quiet zone on are the starting valu
 them and wants them kept. Timed on a real extra screen with `--pattern`: medium settles in about 1 s,
 much in about 2 s.
 
+0.6.0, not released: the PC and its screens stay awake while the picture is shown (not while
+hidden), and a menu to choose the extra screen. Checked with one extra screen: Windows' own
+sleep flags in every state, names, a chosen screen that is not connected. **Not tested: two or
+more extra screens.**
+
+0.7.0 and 0.8.0, not released, written in one go at the owner's wish (31 Dec 2026):
+- "แสดงอะไร": the whole main screen or one window. Checked on a real extra screen with a test window: menus
+  (also beyond its edge), dialogs, covered, resized, minimized, closed, paused. Black about 15 ms after the
+  choice, the window after about 80 ms. **Once, not repeated: the whole screen stayed about 2 s after the
+  choice.** Cause not found; black first was added after that, and "Slow change" in the log would show it.
+- Hotkeys can be changed, with a check for other programs. Checked with a second program that holds some.
+- Ring (on), click effect (on), four colours; "whole screen" zoom below 1x, only where the main screen is
+  larger. Checked with `--pattern` in a 1920x1080 window on the extra screen.
+- **Not tested:** real programs (Office, browsers) as the chosen window, Windows before 24H2, swapped mouse buttons.
+- The owner tried the published 0.8.0: works well. Which programs were shown was not said.
+
 `.github/workflows/build.yml` checks and builds every push to main and every pull request. To
 release: set `DvVersion` in `Directory.Build.props`, commit, then push the tag `v` + that version;
 the workflow makes the GitHub Release with `DemoView.exe`.
 
 The log says why the program quit (`Quit: hotkey`, `menu`, `window closed, ...`). If it crashes
-without a message, look at `ScreenSource.cs` first, and at the last log line.
+without a message, look at `CaptureSession.cs` first, and at the last log line.
 
 ## Next
 
-Phase 2, daily use, what is left:
-- choose the extra screen when there are several; keep the PC awake while showing
-- choose hotkeys
-
-Phase 3, for the audience:
-- highlight ring around the mouse, click effect
-- "whole screen" zoom level, below 1x, for 2560 and 3440 main screens (an idea, not yet agreed)
+Phases 2 and 3 are done. Nothing is agreed after them.
 
 Later (an idea of the owner, not agreed in detail): record the extra screen's picture with the
 microphone, for demonstration videos.

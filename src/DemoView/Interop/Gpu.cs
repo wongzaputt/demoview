@@ -37,11 +37,33 @@ public sealed unsafe class Gpu : IDisposable
     [StructLayout(LayoutKind.Sequential)]
     struct Viewport { public float X, Y, W, H, Near, Far; }
     [StructLayout(LayoutKind.Sequential)]
-    struct Part { public float U, V, UW, VH; }
+    struct Part { public float U, V, UW, VH; public Marks Marks; }
+
+    // What is drawn over the picture, in pixels of the extra screen from the
+    // top left of the view. Same order as in the shader.
+    public struct Marks
+    {
+        public float W, H, Soft, Line;              // the view's size, the width of soft edges, of lines
+        public float RingX, RingY, RingR, RingA;    // centre, radius, strength (0 = none)
+        public float Red, Green, Blue, None;
+        public fixed float Click[4 * Clicks.Most];  // x, y, radius, strength
+        public fixed float Right[4 * Clicks.Most];  // first of each: 1 = the right button
+
+        public void SetClick(int i, double x, double y, double radius, double strength, bool right)
+        {
+            (Click[4 * i], Click[4 * i + 1], Click[4 * i + 2], Click[4 * i + 3]) = ((float)x, (float)y, (float)radius, (float)strength);
+            Right[4 * i] = right ? 1 : 0;
+        }
+
+        public readonly bool Same(in Marks other)
+        {
+            fixed (Marks* a = &this, b = &other) return new ReadOnlySpan<byte>(a, sizeof(Marks)).SequenceEqual(new ReadOnlySpan<byte>(b, sizeof(Marks)));
+        }
+    }
 
     // One triangle that covers the viewport; "part" picks the piece of the picture.
     const string Shader = """
-        cbuffer C : register(b0) { float4 part; };
+        cbuffer C : register(b0) { float4 part; float4 view; float4 ring; float4 colour; float4 click[4]; float4 right[4]; };
         Texture2D pic : register(t0);
         SamplerState smp : register(s0);
         struct P { float4 pos : SV_Position; float2 uv : TEXCOORD0; };
@@ -53,7 +75,36 @@ public sealed unsafe class Gpu : IDisposable
             o.uv = part.xy + t * part.zw;
             return o;
         }
-        // For the small mirror: the average of 4x4 points, so that text does not flicker.
+        // 1 on a circle's line of this width, 0 beside it.
+        float circle(float away, float radius, float width) { return 1 - smoothstep(width / 2 - view.z / 2, width / 2 + view.z / 2, abs(away - radius)); }
+        // The ring and the clicks. A dark edge keeps them visible on white.
+        float4 marked(float3 c, float2 uv)
+        {
+            float2 at = (uv - part.xy) / part.zw * view.xy;
+            float line_ = view.w;
+            if (ring.w > 0)
+            {
+                float away = distance(at, ring.xy);
+                c = lerp(c, colour.rgb, 0.22 * ring.w * (1 - smoothstep(ring.z - view.z, ring.z, away)));
+                c = lerp(c, 0, 0.35 * ring.w * circle(away, ring.z, line_ * 1.9));
+                c = lerp(c, colour.rgb, ring.w * circle(away, ring.z, line_));
+            }
+            [unroll] for (int i = 0; i < 4; i++)
+            {
+                if (click[i].w > 0)
+                {
+                    float d = distance(at, click[i].xy);
+                    float on = circle(d, click[i].z, line_ * 1.6);
+                    // Right button: two circles.
+                    if (right[i].x > 0) on = max(on, circle(d, click[i].z * 0.6, line_ * 1.6));
+                    float edge = circle(d, click[i].z, line_ * 2.8);
+                    c = lerp(c, 0, 0.35 * click[i].w * edge);
+                    c = lerp(c, colour.rgb, click[i].w * on);
+                }
+            }
+            return float4(c, 1);
+        }
+        // For the small mirror and a picture made smaller: the average of 4x4 points, so that text does not flicker.
         float4 small(P i) : SV_Target
         {
             float2 size = float2(ddx(i.uv.x), ddy(i.uv.y));
@@ -61,14 +112,14 @@ public sealed unsafe class Gpu : IDisposable
             [unroll] for (int y = 0; y < 4; y++)
                 [unroll] for (int x = 0; x < 4; x++)
                     sum += pic.SampleLevel(smp, i.uv + ((float2(x, y) + 0.5) / 4 - 0.5) * size, 0).rgb;
-            return float4(sum / 16, 1);
+            return marked(sum / 16, i.uv);
         }
-        float4 ps(P i) : SV_Target { return float4(pic.Sample(smp, i.uv).rgb, 1); }
+        float4 ps(P i) : SV_Target { return marked(pic.Sample(smp, i.uv).rgb, i.uv); }
         """;
 
     nint _device, _context, _dxgi, _swap, _target, _vs, _ps, _constants, _sharp, _smooth, _picture, _pictureView, _frozen, _frozenView;
-    nint _mirror, _mirrorTarget, _psSmall;
-    int _width, _height, _mirrorScale;
+    nint _black, _mirror, _mirrorTarget, _psSmall;
+    int _width, _height, _mirrorScale, _frozenWidth, _frozenHeight;
 
     public nint DxgiDevice => _dxgi;
     public int PictureWidth { get; private set; }
@@ -203,41 +254,72 @@ public sealed unsafe class Gpu : IDisposable
     static nint BlobData(nint b) => ((delegate* unmanaged[Stdcall]<nint, nint>)Com.Table(b)[3])(b);
     static nint BlobSize(nint b) => ((delegate* unmanaged[Stdcall]<nint, nint>)Com.Table(b)[4])(b);
 
-    // The picture that is drawn: our own copy of the main screen, so a captured
+    // The picture that is drawn: our own copy of what is captured, so a captured
     // frame goes back to Windows at once and the view can move without a new one.
     public void CreatePicture(int width, int height)
     {
-        Unfreeze();
         Com.Release(ref _pictureView); Com.Release(ref _picture);
-        (_picture, _pictureView) = NewTexture(width, height);
+        Com.Release(ref _black);
+        _picture = NewTexture(width, height);
+        _pictureView = NewView(_picture);
         PictureWidth = width; PictureHeight = height;
     }
 
-    (nint texture, nint view) NewTexture(int width, int height)
+    // To be released by the caller.
+    public nint NewTexture(int width, int height)
     {
-        nint texture, view;
+        nint texture;
         var d = new TextureDesc { Width = (uint)width, Height = (uint)height, MipLevels = 1, ArraySize = 1, Format = FormatBgra8, SampleCount = 1, BindFlags = 8 }; // shader resource
         Com.Check(((delegate* unmanaged[Stdcall]<nint, TextureDesc*, void*, nint*, int>)Com.Table(_device)[5])(_device, &d, null, &texture), "CreateTexture2D");
-        var hr = ((delegate* unmanaged[Stdcall]<nint, nint, void*, nint*, int>)Com.Table(_device)[7])(_device, texture, null, &view);
-        if (hr < 0) Com.Release(ref texture);
-        Com.Check(hr, "CreateShaderResourceView");
-        return (texture, view);
+        return texture;
     }
 
-    // From now on a copy of the picture is drawn (or black), while the picture
+    nint NewView(nint texture)
+    {
+        nint view;
+        Com.Check(((delegate* unmanaged[Stdcall]<nint, nint, void*, nint*, int>)Com.Table(_device)[7])(_device, texture, null, &view), "CreateShaderResourceView");
+        return view;
+    }
+
+    // From now on a copy of the picture is drawn, while the picture
     // itself goes on being updated. So Unfreeze shows the present at once.
-    public void Freeze(bool black)
+    public void Freeze()
     {
         Unfreeze();
-        (_frozen, _frozenView) = NewTexture(PictureWidth, PictureHeight);
-        if (black) Fill(_frozen, new uint[PictureWidth * PictureHeight]);
-        else Copy(_frozen, _picture);
+        (_frozenWidth, _frozenHeight) = (PictureWidth, PictureHeight);
+        _frozen = NewTexture(PictureWidth, PictureHeight);
+        _frozenView = NewView(_frozen);
+        Copy(_frozen, _picture);
     }
 
     public void Unfreeze() { Com.Release(ref _frozenView); Com.Release(ref _frozen); }
 
-    // texture: an ID3D11Texture2D of the same size and format as the picture.
-    public void CopyToPicture(nint texture) => Copy(_picture, texture);
+    public void BlackPicture()
+    {
+        if (_black == 0)
+        {
+            _black = NewTexture(PictureWidth, PictureHeight);
+            Fill(_black, new uint[PictureWidth * PictureHeight]);
+        }
+        Copy(_picture, _black);
+    }
+
+    // The part that falls outside the picture is left out.
+    public void CopyToPicture(nint texture, int x, int y, Size size)
+    {
+        int cutX = Math.Max(0, -x), cutY = Math.Max(0, -y);
+        var w = Math.Min(size.Width, PictureWidth - x) - cutX;
+        var h = Math.Min(size.Height, PictureHeight - y) - cutY;
+        if (w > 0 && h > 0) CopyPart(_picture, x + cutX, y + cutY, texture, new Size(w, h), cutX, cutY);
+    }
+
+    // from: an ID3D11Texture2D of the same format; everything must fit.
+    public void CopyPart(nint to, int x, int y, nint from, Size size, int fromX = 0, int fromY = 0)
+    {
+        var box = stackalloc uint[6] { (uint)fromX, (uint)fromY, 0, (uint)(fromX + size.Width), (uint)(fromY + size.Height), 1 };
+        ((delegate* unmanaged[Stdcall]<nint, nint, uint, uint, uint, uint, nint, uint, uint*, void>)Com.Table(_context)[46])
+            (_context, to, 0, (uint)x, (uint)y, 0, from, 0, box); // CopySubresourceRegion
+    }
 
     void Copy(nint to, nint from) =>
         ((delegate* unmanaged[Stdcall]<nint, nint, nint, void>)Com.Table(_context)[47])(_context, to, from);
@@ -253,16 +335,18 @@ public sealed unsafe class Gpu : IDisposable
 
     // Draws the view and waits for the screen's refresh. False = the window
     // cannot be seen right now (locked PC, screen off).
-    public bool Draw(in View v)
+    public bool Draw(in View v, in Marks marks)
     {
         // Whole-number zoom: nearest pixel keeps text sharp. In between: smooth.
         var sampler = Math.Abs(v.Zoom - Math.Round(v.Zoom)) < 0.001 ? _sharp : _smooth;
-        Render(v, _target, 1, _ps, sampler);
+        // Smaller than the original: averaged, or thin lines would vanish.
+        if (v.Zoom < 0.999) Render(v, marks, _target, 1, _psSmall, _smooth);
+        else Render(v, marks, _target, 1, _ps, sampler);
         var hr = Present(_swap, 1);
         Com.Check(hr, "Present"); // the graphics card was removed or reset
         if (_mirror != 0)
         {
-            Render(v, _mirrorTarget, _mirrorScale, _psSmall, _smooth);
+            Render(v, marks, _mirrorTarget, _mirrorScale, _psSmall, _smooth);
             Present(_mirror, 0); // does not wait: the extra screen sets the pace
         }
         const int occluded = 0x087A0001;
@@ -271,15 +355,19 @@ public sealed unsafe class Gpu : IDisposable
 
     static int Present(nint swap, uint interval) => ((delegate* unmanaged[Stdcall]<nint, uint, uint, int>)Com.Table(swap)[8])(swap, interval, 0);
 
-    void Render(in View v, nint target, float scale, nint shader, nint sampler)
+    void Render(in View v, in Marks marks, nint target, float scale, nint shader, nint sampler)
     {
         var c = _context;
         var t = Com.Table(c);
+        double w = _frozen != 0 ? _frozenWidth : PictureWidth, h = _frozen != 0 ? _frozenHeight : PictureHeight;
         var part = new Part
         {
-            U = (float)(v.SrcX / PictureWidth), V = (float)(v.SrcY / PictureHeight),
-            UW = (float)(v.SrcW / PictureWidth), VH = (float)(v.SrcH / PictureHeight),
+            U = (float)(v.SrcX / w), V = (float)(v.SrcY / h),
+            UW = (float)(v.SrcW / w), VH = (float)(v.SrcH / h),
+            Marks = marks,
         };
+        (part.Marks.W, part.Marks.H, part.Marks.Soft) = (v.DstW, v.DstH, 1.5f * scale);
+        part.Marks.Line = Math.Max(marks.Line, scale); // not thinner than a pixel of the mirror
         ((delegate* unmanaged[Stdcall]<nint, nint, uint, void*, void*, uint, uint, void>)t[48])(c, _constants, 0, null, &part, 0, 0);
 
         var black = stackalloc float[4] { 0, 0, 0, 1 };
@@ -294,6 +382,7 @@ public sealed unsafe class Gpu : IDisposable
         ((delegate* unmanaged[Stdcall]<nint, nint, nint*, uint, void>)t[11])(c, _vs, null, 0);
         ((delegate* unmanaged[Stdcall]<nint, uint, uint, nint*, void>)t[7])(c, 0, 1, &constants);
         ((delegate* unmanaged[Stdcall]<nint, nint, nint*, uint, void>)t[9])(c, shader, null, 0);
+        ((delegate* unmanaged[Stdcall]<nint, uint, uint, nint*, void>)t[16])(c, 0, 1, &constants);
         ((delegate* unmanaged[Stdcall]<nint, uint, uint, nint*, void>)t[8])(c, 0, 1, &pic);
         ((delegate* unmanaged[Stdcall]<nint, uint, uint, nint*, void>)t[10])(c, 0, 1, &sampler);
         ((delegate* unmanaged[Stdcall]<nint, uint, uint, void>)t[13])(c, 3, 0);
@@ -303,7 +392,7 @@ public sealed unsafe class Gpu : IDisposable
     {
         if (_context != 0) ((delegate* unmanaged[Stdcall]<nint, void>)Com.Table(_context)[110])(_context); // ClearState
         Unfreeze();
-        Com.Release(ref _pictureView); Com.Release(ref _picture);
+        Com.Release(ref _black); Com.Release(ref _pictureView); Com.Release(ref _picture);
         Com.Release(ref _sharp); Com.Release(ref _smooth); Com.Release(ref _constants);
         Com.Release(ref _ps); Com.Release(ref _psSmall); Com.Release(ref _vs);
         Com.Release(ref _mirrorTarget); Com.Release(ref _mirror);

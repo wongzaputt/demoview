@@ -11,6 +11,12 @@ public sealed record Settings
     public bool LockMouse { get; init; } = true;
     public int Smooth { get; init; } = 2;          // index in Motion.Levels
     public bool QuietZone { get; init; } = true;
+    public bool KeepAwake { get; init; } = true;
+    public string? ExtraScreen { get; init; }      // the monitor's id; null = the first one found
+    public bool Ring { get; init; } = true;        // around the mouse, for the audience
+    public bool Clicks { get; init; } = true;
+    public int MarkColor { get; init; }            // index in MarkStyle.Colors
+    public Dictionary<string, string>? Keys { get; init; } // changed hotkeys only: see Shortcuts
     public bool Mirror { get; init; }
     public int MirrorOpacity { get; init; } = 100; // per cent
     public int[]? MirrorBounds { get; init; }      // x, y, width, height; null = the usual place
@@ -26,11 +32,21 @@ public sealed record Settings
         var s = JsonSerializer.Deserialize<Settings>(json) ?? new Settings();
         return s with
         {
-            Zoom = ViewMath.ZoomSteps.MinBy(z => Math.Abs(z - s.Zoom)),
+            Zoom = s.Zoom == ViewMath.Whole ? ViewMath.Whole : ViewMath.ZoomSteps.MinBy(z => Math.Abs(z - s.Zoom)),
             Smooth = Math.Clamp(s.Smooth, 0, Motion.Levels.Length - 1),
+            MarkColor = s.MarkColor >= 0 && s.MarkColor < MarkStyle.Colors.Length ? s.MarkColor : 0,
             MirrorOpacity = (int)Math.Round(Math.Clamp(s.MirrorOpacity, 40, 100) / 10.0) * 10,
             MirrorBounds = s.MirrorBounds is [_, _, > 0, > 0] ? s.MirrorBounds : null,
         };
+    }
+
+    // Which of the extra screens: the wanted one, or the first while that one
+    // is not connected. -1 = there is none.
+    public static int Pick(IReadOnlyList<string?> connected, string? wanted)
+    {
+        if (wanted != null)
+            for (var i = 0; i < connected.Count; i++) if (connected[i] == wanted) return i;
+        return connected.Count > 0 ? 0 : -1;
     }
 
     // The whole window inside the area, moved and shrunk no more than needed.

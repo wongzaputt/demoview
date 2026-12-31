@@ -3,15 +3,16 @@ namespace DemoView;
 // "คู่มือการใช้" in the tray menu: every hotkey and what it does.
 public sealed class HelpForm : Form
 {
-    static readonly (string Keys, string Name, string Text)[] Rows =
+    static readonly (string Action, string Name, string Text)[] Rows =
     [
-        ("Ctrl+Alt+H", "ซ่อน / แสดง (Hide)", "ซ่อนภาพของ DemoView เพื่อให้เห็นหน้าจอที่อยู่ข้างหลังบนจอเสริม กดอีกครั้งเพื่อแสดง ระหว่างซ่อน เมาส์ไปจอเสริมได้"),
-        ("Ctrl+Alt+P", "หยุดภาพ (Pause)", "ผู้ชมเห็นภาพเดิมค้างไว้ ระหว่างที่คุณเปิดไฟล์หรือพิมพ์รหัสผ่าน กดอีกครั้งเพื่อแสดงภาพสดต่อ"),
-        ("Ctrl+Alt+L", "ล็อกเมาส์ (Lock)", "เมาส์อยู่ในจอหลักเท่านั้น ไม่หลุดไปจอเสริม กดอีกครั้งเพื่อปลดล็อก"),
-        ("Ctrl+Alt++", "ซูมเข้า", "ขยายภาพทีละขั้น 1x, 1.25x, 1.5x, 2x, 3x ภาพเลื่อนตามเมาส์"),
-        ("Ctrl+Alt+-", "ซูมออก", "ลดขนาดทีละขั้น"),
-        ("Ctrl+Alt+0", "กลับเป็น 1x", "เลิกซูมทันที"),
-        ("Ctrl+Alt+X", "ออกจากโปรแกรม (Exit)", "กดสองครั้งติดกันภายใน 2 วินาที เพื่อกันการกดพลาด"),
+        (Shortcuts.Hide, "ซ่อน / แสดง (Hide)", "ซ่อนภาพของ DemoView เพื่อให้เห็นหน้าจอที่อยู่ข้างหลังบนจอเสริม กดอีกครั้งเพื่อแสดง ระหว่างซ่อน เมาส์ไปจอเสริมได้"),
+        (Shortcuts.Pause, "หยุดภาพ (Pause)", "ผู้ชมเห็นภาพเดิมค้างไว้ ระหว่างที่คุณเปิดไฟล์หรือพิมพ์รหัสผ่าน กดอีกครั้งเพื่อแสดงภาพสดต่อ"),
+        (Shortcuts.Lock, "ล็อกเมาส์ (Lock)", "เมาส์อยู่ในจอหลักเท่านั้น ไม่หลุดไปจอเสริม กดอีกครั้งเพื่อปลดล็อก"),
+        (Shortcuts.Ring, "วงรอบเมาส์ (Ring)", "เปิดหรือปิดวงสีรอบเมาส์บนจอเสริม ให้ผู้ชมมองตามได้ง่าย คุณไม่เห็นวงนี้บนจอหลัก"),
+        (Shortcuts.ZoomIn, "ซูมเข้า", "ขยายภาพทีละขั้น 1x, 1.25x, 1.5x, 2x, 3x ภาพเลื่อนตามเมาส์"),
+        (Shortcuts.ZoomOut, "ซูมออก", "ลดขนาดทีละขั้น ถ้าจอหลักละเอียดกว่าจอเสริม ขั้นสุดท้ายคือย่อให้เห็นทั้งจอ"),
+        (Shortcuts.ZoomReset, "กลับเป็น 1x", "เลิกซูมทันที"),
+        (Shortcuts.Quit, "ออกจากโปรแกรม (Exit)", "กดสองครั้งติดกันภายใน 2 วินาที เพื่อกันการกดพลาด"),
     ];
 
     const string Start =
@@ -25,12 +26,19 @@ public sealed class HelpForm : Form
         "•  เมนู \"แสดงตัวอย่างจอเสริมบนจอหลัก\": หน้าต่างเล็กที่แสดงสิ่งที่ผู้ชมเห็น โดยผู้ชมไม่เห็นหน้าต่างนี้\n    ปรับความทึบได้ 40–100% จากเมนู\n" +
         "•  เมนู \"ความนุ่มของการเลื่อน\": ยิ่งมาก ภาพยิ่งเลื่อนนุ่ม แต่ตามเมาส์ช้าลง\n" +
         "•  เมนู \"โซนนิ่ง\": ภาพอยู่นิ่งเมื่อเมาส์อยู่กลางภาพ และเลื่อนเมื่อเมาส์ใกล้ขอบ\n" +
-        "•  โปรแกรมจำซูม การเลื่อน การล็อกเมาส์ และหน้าต่างตัวอย่างไว้ใช้ครั้งหน้า ส่วนการหยุดภาพและการซ่อนไม่จำ\n" +
-        "•  ถ้าสายจอหลุดตอนหยุดภาพ เสียบกลับแล้วจอเสริมจะดำ จนกว่าจะกด Ctrl+Alt+P\n" +
+        "•  เมนู \"แสดงอะไร\": แสดงทั้งจอหลัก หรือเฉพาะหน้าต่างเดียวพร้อมเมนูและกล่องโต้ตอบของมัน\n    ถ้าหน้าต่างนั้นถูกปิด จอเสริมจะดำ จนกว่าจะเลือกใหม่\n" +
+        "•  เมนู \"แสดงการคลิกให้ผู้ชม\": คลิกซ้ายเห็นวงเดียวขยายออก คลิกขวาเห็นสองวง\n" +
+        "•  เมนู \"ตั้งปุ่มลัด…\": เปลี่ยนปุ่มลัด และดูว่าปุ่มไหนถูกโปรแกรมอื่นใช้อยู่\n" +
+        "•  เมนู \"จอเสริมที่ใช้\": เลือกจอเมื่อต่อไว้หลายจอ ถ้าจอที่เลือกไม่ได้ต่ออยู่ จะใช้จอแรกที่พบแทน\n" +
+        "•  ระหว่างแสดง เครื่องและจอจะไม่ดับหรือล็อกเองเพราะไม่ได้ใช้งาน ปิดได้จากเมนู\n" +
+        "•  โปรแกรมจำค่าที่ตั้งไว้ทั้งหมดไว้ใช้ครั้งหน้า ส่วนการหยุดภาพ การซ่อน และหน้าต่างที่เลือกไม่จำ\n" +
+        "•  ถ้าสายจอหลุดตอนหยุดภาพ เสียบกลับแล้วจอเสริมจะดำ จนกว่าจะเลิกหยุดภาพ\n" +
         "•  ถ้าไม่มีจอเสริม โปรแกรมจะรอ และเริ่มเองเมื่อต่อจอ";
 
-    // taken: hotkeys that another program has, as in "Ctrl+Alt+H".
-    public HelpForm(IReadOnlyCollection<string> taken, Icon icon)
+    public static string NameOf(string action) => Rows.First(r => r.Action == action).Name;
+
+    // taken: actions whose hotkey another program has.
+    public HelpForm(IReadOnlyDictionary<string, Chord?> chords, IReadOnlyCollection<string> taken, Icon icon)
     {
         SuspendLayout();
         Text = "คู่มือการใช้ DemoView";
@@ -53,15 +61,15 @@ public sealed class HelpForm : Form
         Wide(Words("เริ่มใช้งาน", FontStyle.Bold, size: 12));
         Wide(Words(Start));
         Wide(Words("ปุ่มลัด (ใช้ได้จากทุกโปรแกรม)", FontStyle.Bold, size: 12));
-        foreach (var (keys, name, text) in Rows)
+        foreach (var (action, name, text) in Rows)
         {
-            var key = Words(keys, FontStyle.Bold);
+            var key = Words(chords[action]?.ToString() ?? "—", FontStyle.Bold);
             key.BackColor = Color.FromArgb(232, 240, 250);
             key.Padding = new Padding(6, 3, 6, 3);
             table.Controls.Add(key);
             table.Controls.Add(Words(name, FontStyle.Bold));
-            var what = Words(taken.Contains(keys) ? text + "\n(ปุ่มนี้ถูกโปรแกรมอื่นใช้อยู่ ให้ใช้เมนูที่ไอคอนแทน)" : text, max: 460);
-            if (taken.Contains(keys)) what.ForeColor = Color.Firebrick;
+            var what = Words(taken.Contains(action) ? text + "\n(ปุ่มนี้ถูกโปรแกรมอื่นใช้อยู่ เปลี่ยนได้จากเมนู \"ตั้งปุ่มลัด…\")" : text, max: 460);
+            if (taken.Contains(action)) what.ForeColor = Color.Firebrick;
             table.Controls.Add(what);
         }
         Wide(Words("ควรรู้", FontStyle.Bold, size: 12));
@@ -72,5 +80,22 @@ public sealed class HelpForm : Form
         Controls.Add(table);
         AcceptButton = CancelButton = close;
         ResumeLayout(true);
+    }
+
+    protected override void OnLoad(EventArgs e)
+    {
+        base.OnLoad(e);
+        FitIn(Screen.FromControl(this).WorkingArea);
+    }
+
+    // A low screen with a large scale (1080 at 150%): scroll instead of
+    // running off the screen.
+    public void FitIn(Rectangle area)
+    {
+        if (Height <= area.Height) return;
+        var width = Width + SystemInformation.VerticalScrollBarWidth;
+        AutoSize = false;
+        AutoScroll = true;
+        Bounds = new Rectangle(area.X + Math.Max(0, (area.Width - width) / 2), area.Y, Math.Min(width, area.Width), area.Height);
     }
 }

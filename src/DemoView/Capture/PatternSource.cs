@@ -10,10 +10,13 @@ public sealed class PatternSource : IFrameSource
     readonly Gpu _gpu;
     bool _done;
 
-    public PatternSource(Gpu gpu, int width, int height)
+    public Rectangle Area { get; }
+
+    public PatternSource(Gpu gpu, Rectangle main)
     {
         _gpu = gpu;
-        gpu.CreatePicture(width, height);
+        Area = main;
+        gpu.CreatePicture(main.Width, main.Height);
     }
 
     public bool Update()

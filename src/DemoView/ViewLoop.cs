@@ -16,7 +16,9 @@ public sealed class ViewLoop
     readonly Thread _thread;
     volatile bool _stop, _paused, _hidden;
     volatile Motion _motion;
-    nint _mirror;
+    volatile MarkStyle _marks;
+    nint _mirror, _only;
+    readonly Action<nint> _gone;
     double _zoom;
 
     public double Zoom { get => Volatile.Read(ref _zoom); set => Volatile.Write(ref _zoom, value); }
@@ -30,13 +32,22 @@ public sealed class ViewLoop
     // How softly the view follows the mouse.
     public Motion Motion { set => _motion = value; }
 
+    // The ring around the mouse and the clicks.
+    public MarkStyle Marks { set => _marks = value; }
+
     // A window on the main screen that shows the same picture; 0 = none.
     public nint Mirror { set => Volatile.Write(ref _mirror, value); }
 
+    // Only this window is shown; 0 = the whole main screen, NoWindow = black.
+    public nint Window { set => Volatile.Write(ref _only, value); }
+    public const nint NoWindow = -1;
+
+    // gone: the shown window was closed or cannot be shown; also on the view thread.
     // failed is called on the view thread, after everything was let go.
-    public ViewLoop(nint window, Rectangle main, Size output, double zoom, Motion motion, bool paused, bool hidden, bool pattern, Action<Exception> failed)
+    public ViewLoop(nint window, Rectangle main, Size output, double zoom, Motion motion, MarkStyle marks, bool paused, bool hidden, bool pattern, nint only, Action<nint> gone, Action<Exception> failed)
     {
-        (_motion, _paused, _hidden) = (motion, paused, hidden);
+        (_only, _gone) = (only, gone);
+        (_motion, _marks, _paused, _hidden) = (motion, marks, paused, hidden);
         (_window, _main, _output, _zoom, _pattern, _failed) = (window, main, output, zoom, pattern, failed);
         _thread = new Thread(Run) { IsBackground = true, Name = "view", Priority = ThreadPriority.AboveNormal };
         _thread.Start();
@@ -62,16 +73,45 @@ public sealed class ViewLoop
     void Loop()
     {
         using var gpu = new Gpu(_window, _output.Width, _output.Height);
-        using IFrameSource source = _pattern
-            ? new PatternSource(gpu, _main.Width, _main.Height)
-            : new ScreenSource(gpu, Native.MonitorOf(_main));
+        nint only = 0;
+        IFrameSource? source = null;
+        try { Loop(gpu, ref source, ref only); }
+        finally { source?.Dispose(); }
+    }
 
-        double mouseX = _main.Width / 2.0, mouseY = _main.Height / 2.0;
-        var follow = new Follow(gpu.PictureWidth, gpu.PictureHeight, _output.Width, _output.Height);
+    // From a source that never fails for a window: then it is black.
+    IFrameSource Open(Gpu gpu, nint only)
+    {
+        IFrameSource source;
+        if (only == 0) source = _pattern ? new PatternSource(gpu, _main) : new ScreenSource(gpu, _main);
+        else if (only == NoWindow) source = new BlankSource(gpu, _output);
+        else
+        {
+            try { source = new WindowSource(gpu, only, _main.Size); }
+            catch (System.Runtime.InteropServices.COMException e)
+            {
+                Log.Write("The window cannot be shown: " + e.Message);
+                _gone(only);
+                source = new BlankSource(gpu, _output);
+            }
+        }
+        // Until the first frame: never what was there before.
+        gpu.BlackPicture();
+        return source;
+    }
+
+    void Loop(Gpu gpu, ref IFrameSource? source, ref nint only)
+    {
+        double mouseX = 0, mouseY = 0;
+        Follow? follow = null;
+        Size size = default;
         var last = Stopwatch.GetTimestamp();
         View view = default, shown = default;
-        bool hasPicture = false, frozen = false, dirty = false;
+        bool frozen = false, dirty = false;
         nint mirror = 0;
+        var clicks = new Clicks();
+        Gpu.Marks marks = default, shownMarks = default;
+        var held = Native.MouseButtons();
         while (!_stop)
         {
             if (Volatile.Read(ref _mirror) is var wanted && wanted != mirror)
@@ -80,42 +120,111 @@ public sealed class ViewLoop
                 dirty = true;
             }
 
+            if (Volatile.Read(ref _only) is var window && (source == null || window != only))
+            {
+                var asked = Stopwatch.GetTimestamp();
+                if (source != null && !frozen)
+                {
+                    // At once, before anything that may take its time: the old
+                    // picture may be what the presenter wants to hide.
+                    gpu.BlackPicture();
+                    if (!_hidden) gpu.Draw(view, default);
+                }
+                source?.Dispose();
+                source = null;
+                source = Open(gpu, only = window);
+                if (Stopwatch.GetElapsedTime(asked).TotalMilliseconds is > 500 and var ms) Log.Write($"Slow change of what is shown: {ms:F0} ms");
+                (mouseX, mouseY, follow) = (gpu.PictureWidth / 2.0, gpu.PictureHeight / 2.0, null);
+                dirty = true;
+            }
+
             // Before the next frame is fetched: what stays is what was seen last.
             if (_paused != frozen)
             {
                 frozen = !frozen;
-                if (frozen) gpu.Freeze(black: !hasPicture); else gpu.Unfreeze();
-                follow.Restart();
+                if (frozen) gpu.Freeze(); else gpu.Unfreeze();
+                follow?.Restart();
+                clicks.Clear();
+                for (var i = 0; i < Clicks.Most; i++) marks.SetClick(i, 0, 0, 0, 0, false); // the ring stays as it was
                 dirty = true;
             }
 
-            var fresh = source.Update();
-            hasPicture |= fresh;
+            var fresh = false;
+            try { fresh = source.Update(); }
+            catch (WindowGoneException)
+            {
+                Log.Write("The shown window was closed: black");
+                source.Dispose();
+                source = new BlankSource(gpu, _output);
+                gpu.BlackPicture();
+                (follow, fresh) = (null, true);
+                _gone(only);
+            }
 
-            // On the extra screen the mouse does not move the view: it stays
-            // where the mouse left the main screen.
-            if (Native.GetCursorPos(out var p) && _main.Contains(p.X, p.Y))
-                (mouseX, mouseY) = (p.X - _main.X, p.Y - _main.Y);
+            // Outside (on the extra screen, beside the window) the mouse does not
+            // move the view: it stays where the mouse left.
+            var under = Native.GetCursorPos(out var p) && source.Under(p.X, p.Y);
+            if (under) (mouseX, mouseY) = (p.X - source.Area.X, p.Y - source.Area.Y);
+
+            // Another source, or the window has another size.
+            if (follow == null || size != new Size(gpu.PictureWidth, gpu.PictureHeight))
+            {
+                size = new Size(gpu.PictureWidth, gpu.PictureHeight);
+                follow = new Follow(size.Width, size.Height, _output.Width, _output.Height);
+                clicks.Clear();
+            }
+            // A small window is enlarged to fill the screen; zoom counts from there.
+            var zoom = Zoom * (only == 0 ? 1 : Math.Max(1, ViewMath.Fit(size.Width, size.Height, _output.Width, _output.Height)));
 
             // A long wait (locked PC) must not count as one long step.
             var now = Stopwatch.GetTimestamp();
             var seconds = Math.Min(0.1, Stopwatch.GetElapsedTime(last, now).TotalSeconds);
             last = now;
-            if (!frozen || view == default) view = follow.Step(Zoom, mouseX, mouseY, seconds, _motion);
-            dirty |= (fresh && !frozen) || view != shown;
+            if (!frozen || view == default) view = follow.Step(zoom, mouseX, mouseY, seconds, _motion);
+
+            var style = _marks;
+            var buttons = Native.MouseButtons();
+            clicks.Step(seconds);
+            if (under && style.Clicks && !frozen && !_hidden)
+            {
+                if (buttons.Left && !held.Left) clicks.Add(mouseX, mouseY, false);
+                if (buttons.Right && !held.Right) clicks.Add(mouseX, mouseY, true);
+            }
+            held = buttons;
+            if (!frozen) marks = Marked(view, style, under && style.Ring && Native.PointerVisible(), mouseX, mouseY, clicks);
+            dirty |= (fresh && !frozen) || view != shown || !marks.Same(shownMarks);
             if (_hidden)
             {
                 dirty = true;
                 Thread.Sleep(15);
             }
-            else if (dirty && (hasPicture || frozen))
+            else if (dirty)
             {
-                shown = view;
-                dirty = !gpu.Draw(view); // not visible right now: try again
+                (shown, shownMarks) = (view, marks);
+                dirty = !gpu.Draw(view, marks); // not visible right now: try again
                 if (dirty) Thread.Sleep(100);
             }
             else WaitForRefresh();
         }
+    }
+
+    // From places in the picture to places on the extra screen.
+    Gpu.Marks Marked(in View v, MarkStyle style, bool ring, double mouseX, double mouseY, Clicks clicks)
+    {
+        var radius = MarkStyle.Radius(_output.Height, v.Zoom);
+        var color = MarkStyle.Colors[style.Color];
+        var m = new Gpu.Marks
+        {
+            Line = (float)(radius / 9),
+            Red = (color >> 16 & 255) / 255f, Green = (color >> 8 & 255) / 255f, Blue = (color & 255) / 255f,
+        };
+        if (ring) (m.RingX, m.RingY, m.RingR, m.RingA) = ((float)((mouseX - v.SrcX) * v.Zoom), (float)((mouseY - v.SrcY) * v.Zoom), (float)radius, 1);
+        for (var i = 0; i < clicks.Count; i++)
+        {
+            var (x, y, right, size, strength) = clicks[i];
+            m.SetClick(i, (x - v.SrcX) * v.Zoom, (y - v.SrcY) * v.Zoom, radius * size, strength, right);
+        }
+        return m;
     }
 
     // Nothing to draw: sleep until Windows has composed the next frame.

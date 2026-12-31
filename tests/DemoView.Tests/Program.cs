@@ -113,6 +113,50 @@ True(odd.MirrorBounds == null, "settings: a window without a size is ignored");
 Equal((3, true), (Settings.FromJson("{\"Smooth\": 9}").Smooth, Settings.FromJson("{\"Smooth\": 9}").QuietZone), "settings: smoothness is corrected");
 Equal(1.25, Settings.FromJson("{\"Zoom\": 1.3}").Zoom, "settings: zoom goes to the nearest step");
 Equal(100, Settings.FromJson("{\"MirrorOpacity\": 97}").MirrorOpacity, "settings: opacity goes to the nearest step");
+Equal((1, 0, 0, -1), (Settings.Pick(["a", "b"], "b"), Settings.Pick(["a", "b"], null), Settings.Pick(["a", null], "gone"), Settings.Pick([], "a")), "extra screen: the wanted one, else the first, else none");
+Equal((true, (string?)null), (new Settings().KeepAwake, new Settings().ExtraScreen), "settings: awake and automatic from the start");
+// ---- whole screen ----
+var all = ViewMath.Compute(3440, 1440, 1920, 1080, ViewMath.Whole, 3000, 100);
+Equal((0.0, 0.0, 3440.0, 1440.0), (all.SrcX, all.SrcY, all.SrcW, all.SrcH), "whole: everything is visible");
+Equal((0, 138, 1920, 804), (all.DstX, all.DstY, all.DstW, all.DstH), "whole: in the middle, with black above and below");
+Equal(Same(1, 0, 0), ViewMath.Compute(1920, 1080, 1920, 1080, ViewMath.Whole, 5, 5), "whole: the same as 1x on equal screens");
+Equal((0.0, 0.0, 1.0, 1.25), (ViewMath.Step(1, -1, true), ViewMath.Step(0, -1, true), ViewMath.Step(0, +1, true), ViewMath.Step(1, +1, true)), "whole: one step below 1x");
+Equal((1.0, 1.0, 1.25), (ViewMath.Step(1, -1), ViewMath.Step(0, -1), ViewMath.Step(0, +1)), "whole: not a step on equal screens");
+Equal(0.0, Settings.FromJson("{\"Zoom\": 0}").Zoom, "whole: remembered");
+var glide = new Follow(3440, 1440, 1920, 1080);
+glide.Step(1, 3000, 700, Frame, both);
+for (var i = 0; i < 300; i++) all = glide.Step(ViewMath.Whole, 3000, 700, Frame, both);
+Equal((0.0, 3440.0, 1920), (all.SrcX, all.SrcW, all.DstW), "whole: reached softly");
+
+// ---- hotkeys ----
+foreach (var (action, usual) in Shortcuts.All) Equal((Chord?)usual, Chord.Parse(usual.ToString()), $"hotkey {action}: written and read back");
+Equal("Ctrl+Alt++", new Chord(true, true, false, 0xBB).ToString(), "hotkey: plus");
+Equal(0x6B, new Chord(true, true, false, 0xBB).Twin, "hotkey: plus on the number pad");
+foreach (var bad in new[] { null, "", "H", "Ctrl+H", "Alt+Shift+H", "Ctrl+Alt+", "Ctrl+Alt+F12", "Ctrl+Alt+Nothing", "Ctrl+Alt+Q" }) True(Chord.Parse(bad) == null, $"hotkey not allowed: {bad}");
+True(Chord.Parse("ctrl+alt+shift+f5") == new Chord(true, true, true, 0x74), "hotkey: small letters are fine");
+Chord Alt(char c) => new(true, true, false, c);
+var keys = Shortcuts.Read(null);
+True(Shortcuts.All.All(a => keys[a.Action] == a.Usual) && Shortcuts.Changes(keys) == null, "hotkeys: usual ones, nothing to write");
+keys = Shortcuts.Read(new Dictionary<string, string> { ["Hide"] = "Ctrl+Alt+P", ["Pause"] = "Ctrl+Alt+H", ["Lock"] = "", ["Quit"] = "nonsense", ["Other"] = "Ctrl+Alt+Z" });
+Equal(((Chord?)Alt('P'), (Chord?)Alt('H'), (Chord?)null, (Chord?)Alt('X')), (keys["Hide"], keys["Pause"], keys["Lock"], keys["Quit"]), "hotkeys: exchanged, none, unreadable");
+Equal("Hide=Ctrl+Alt+P Pause=Ctrl+Alt+H Lock=", string.Join(" ", Shortcuts.Changes(keys)!.Select(k => k.Key + "=" + k.Value)), "hotkeys: only changes are written");
+keys = Shortcuts.Read(new Dictionary<string, string> { ["Hide"] = "Ctrl+Alt+X" });
+Equal(((Chord?)Alt('X'), (Chord?)null), (keys["Hide"], keys["Quit"]), "hotkeys: never the same one twice");
+Equal(1, Shortcuts.Twice([Alt('A'), Alt('B'), Alt('A'), null, null]).Count, "hotkeys: found twice");
+Equal("Ctrl+Alt+J", Settings.FromJson(new Settings { Keys = new() { ["Hide"] = "Ctrl+Alt+J" } }.ToJson()).Keys!["Hide"], "hotkeys: in the settings file");
+
+// ---- clicks ----
+var clicks = new Clicks();
+for (var i = 0; i < 6; i++) clicks.Add(i, 0, i == 5);
+Equal((Clicks.Most, 2.0, true), (clicks.Count, clicks[0].X, clicks[3].Right), "clicks: the newest four");
+var (size0, strong0) = (clicks[0].Size, clicks[0].Strength);
+clicks.Step(0.2);
+True(clicks[0].Size > size0 && clicks[0].Strength < strong0 && clicks[0].Strength > 0, "clicks: grow and fade");
+clicks.Step(0.4);
+Equal(0, clicks.Count, "clicks: gone after half a second");
+Equal((32.0, 64.0, 32.0), (MarkStyle.Radius(1080, 1), MarkStyle.Radius(1080, 4), MarkStyle.Radius(1080, 0.5)), "ring: its size");
+Equal((0, 2), (Settings.FromJson("{\"MarkColor\": 9}").MarkColor, Settings.FromJson("{\"MarkColor\": 2}").MarkColor), "ring: colour is corrected");
+
 var area = new System.Drawing.Rectangle(0, 0, 1920, 1040);
 System.Drawing.Rectangle Box(int x, int y, int w, int h) => new(x, y, w, h);
 Equal(Box(100, 100, 480, 270), Settings.Inside(Box(100, 100, 480, 270), area), "mirror inside stays");

@@ -19,13 +19,15 @@ public sealed class TrayApp : ApplicationContext
     readonly System.Windows.Forms.Timer _quitOnce = new() { Interval = 2000 };
     readonly ToolStripMenuItem _hideItem, _pauseItem, _lockItem, _mirrorItem;
     readonly ToolStripMenuItem _opacityItem = new("ความทึบของหน้าต่างตัวอย่าง");
-    readonly ToolStripMenuItem _smoothItem = new("ความนุ่มของการเลื่อน"), _quietItem;
+    readonly ToolStripMenuItem _smoothItem = new("ความนุ่มของการเลื่อน"), _quietItem, _awakeItem, _screenItem = new("จอเสริมที่ใช้"), _showItem = new("แสดงอะไร"), _colorItem = new("สีของวงรอบเมาส์"), _ringItem, _clicksItem, _quitItem;
+    nint _only; // the window that is shown; 0 = the whole main screen
     int _opacity; // per cent
     readonly Icon _live = TrayIcon(Color.FromArgb(60, 170, 255)), _pausedIcon = TrayIcon(Color.FromArgb(255, 150, 40)), _hiddenIcon = TrayIcon(Color.Gray);
     readonly System.Windows.Forms.Timer _save = new() { Interval = 1000 };
-    readonly List<string> _taken;
     Settings _settings = SettingsFile.Load();
+    Dictionary<string, Chord?> _chords;
     HelpForm? _help;
+    KeysForm? _keysForm;
     MirrorForm? _mirror;
     Rectangle _main;
     Size _output = new(1920, 1080);
@@ -44,23 +46,31 @@ public sealed class TrayApp : ApplicationContext
         _options = options;
         (_preview, _zoom) = (options.Preview, options.Zoom ?? _settings.Zoom);
         (_lock, _opacity) = (_settings.LockMouse, _settings.MirrorOpacity);
+        _chords = Shortcuts.Read(_settings.Keys);
         _ui.CreateControl();
         _ = _ui.Handle; // so BeginInvoke works from the view thread
 
-        _hideItem = new("ซ่อนภาพบนจอเสริม", null, (_, _) => ToggleHidden()) { ShortcutKeyDisplayString = "Ctrl+Alt+H" };
-        _pauseItem = new("หยุดภาพชั่วคราว", null, (_, _) => TogglePaused()) { ShortcutKeyDisplayString = "Ctrl+Alt+P" };
-        _lockItem = new("ล็อกเมาส์ไว้ในจอหลัก", null, (_, _) => ToggleLock()) { ShortcutKeyDisplayString = "Ctrl+Alt+L" };
+        _hideItem = new("ซ่อนภาพบนจอเสริม", null, (_, _) => ToggleHidden());
+        _pauseItem = new("หยุดภาพชั่วคราว", null, (_, _) => TogglePaused());
+        _lockItem = new("ล็อกเมาส์ไว้ในจอหลัก", null, (_, _) => ToggleLock());
         _mirrorItem = new("แสดงตัวอย่างจอเสริมบนจอหลัก", null, (_, _) => ToggleMirror());
         foreach (var (name, level) in new[] { ("ปิด (ตามเมาส์ทันที)", 0), ("น้อย", 1), ("กลาง", 2), ("มาก", 3) })
             _smoothItem.DropDownItems.Add(new ToolStripMenuItem(name, null, (_, _) => SetMotion(level, _settings.QuietZone)) { Tag = level });
         _quietItem = new("โซนนิ่ง (เลื่อนเมื่อเมาส์ใกล้ขอบภาพ)", null, (_, _) => SetMotion(_settings.Smooth, !_settings.QuietZone));
+        _ringItem = new("วงรอบเมาส์ให้ผู้ชม", null, (_, _) => ToggleRing());
+        _clicksItem = new("แสดงการคลิกให้ผู้ชม", null, (_, _) => SetMarks(_settings with { Clicks = !_settings.Clicks }));
+        foreach (var (name, color) in new[] { ("เหลือง", 0), ("แดง", 1), ("เขียว", 2), ("ฟ้า", 3) })
+            _colorItem.DropDownItems.Add(new ToolStripMenuItem(name, null, (_, _) => SetMarks(_settings with { MarkColor = color })) { Tag = color });
+        _quitItem = new("ออกจากโปรแกรม", null, (_, _) => Quit("menu"));
+        _awakeItem = new("กันเครื่องหลับระหว่างแสดง", null, (_, _) => ToggleAwake());
         foreach (var percent in new[] { 100, 90, 80, 70, 60, 50, 40 })
             _opacityItem.DropDownItems.Add(new ToolStripMenuItem(percent + "%" + (percent == 100 ? " (ทึบ)" : percent == 40 ? " (จางที่สุด)" : ""), null, (_, _) => SetOpacity(percent)) { Tag = percent });
+        AddKeys();
         BuildMenu();
-        _taken = AddKeys();
+        SetKeys();
         _save.Tick += (_, _) => SaveNow();
         _mouse.Tick += (_, _) => KeepMouse();
-        _quitOnce.Tick += (_, _) => { _quitOnce.Stop(); Balloon("ถ้าต้องการออกจากโปรแกรม ให้กด Ctrl+Alt+X สองครั้งติดกัน"); };
+        _quitOnce.Tick += (_, _) => { _quitOnce.Stop(); Balloon("ถ้าต้องการออกจากโปรแกรม ให้กด " + _chords[Shortcuts.Quit] + " สองครั้งติดกัน"); };
         _restart.Tick += (_, _) => { _restart.Stop(); StartView(false); };
         SystemEvents.DisplaySettingsChanged += OnDisplayChanged;
         _icon.Visible = true;
@@ -69,7 +79,7 @@ public sealed class TrayApp : ApplicationContext
         {
             StartView(true);
             if (!_closing && _settings.Mirror && _preview == null) ToggleMirror();
-            if (!_closing && _taken.Count > 0) Balloon("ปุ่มลัดถูกโปรแกรมอื่นใช้อยู่: " + string.Join(", ", _taken) + "\nใช้เมนูที่ไอคอนนี้แทนได้");
+            if (!_closing) TellTaken();
         });
     }
 
@@ -78,47 +88,48 @@ public sealed class TrayApp : ApplicationContext
         var menu = new ContextMenuStrip();
         menu.Items.Add(_status);
         menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add(_showItem);
+        _showItem.DropDownItems.Add("…");
         menu.Items.AddRange(new ToolStripItem[] { _hideItem, _pauseItem, _lockItem, _mirrorItem, _opacityItem });
         menu.Items.Add(new ToolStripSeparator());
-        foreach (var z in ViewMath.ZoomSteps)
+        foreach (var z in ViewMath.ZoomSteps.Prepend(ViewMath.Whole))
         {
-            var item = new ToolStripMenuItem("ซูม " + ZoomText(z), null, (_, _) => SetZoom(z)) { Tag = z };
-            if (z == 1) item.ShortcutKeyDisplayString = "Ctrl+Alt+0";
+            var item = new ToolStripMenuItem(z == ViewMath.Whole ? "เห็นทั้งจอ (ย่อให้พอดี)" : "ซูม " + ZoomText(z), null, (_, _) => SetZoom(z)) { Tag = z };
             _zoomItems.Add(item);
             menu.Items.Add(item);
         }
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.AddRange(new ToolStripItem[] { _smoothItem, _quietItem });
         menu.Items.Add(new ToolStripSeparator());
+        menu.Items.AddRange(new ToolStripItem[] { _ringItem, _clicksItem, _colorItem });
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.AddRange(new ToolStripItem[] { _screenItem, _awakeItem });
+        _screenItem.DropDownItems.Add("…"); // so that it has an arrow; filled when the menu opens
+        menu.Opening += (_, _) => { ListScreens(); ListWindows(); ShowZoom(); _keys.Retry(); };
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add(new ToolStripMenuItem("ตั้งปุ่มลัด…", null, (_, _) => ChooseKeys()));
         menu.Items.Add(new ToolStripMenuItem("คู่มือการใช้", null, (_, _) => ShowHelp()));
-        menu.Items.Add(new ToolStripMenuItem("ออกจากโปรแกรม", null, (_, _) => Quit("menu")) { ShortcutKeyDisplayString = "Ctrl+Alt+X สองครั้ง" });
+        menu.Items.Add(_quitItem);
         _icon.ContextMenuStrip = menu;
         ShowState();
         ShowZoom();
         ShowMotion();
+        ShowMarks();
     }
 
-    List<string> AddKeys()
+    void AddKeys()
     {
-        var taken = new List<string>();
-        void Add(string name, Action action, params Keys[] keys)
-        {
-            // One working key of the pair (main keys / number pad) is enough.
-            var ok = false;
-            foreach (var k in keys) ok |= _keys.Add(k, action);
-            if (!ok) taken.Add("Ctrl+Alt+" + name);
-        }
-        Add("+", () => SetZoom(ViewMath.Step(_zoom, +1)), Keys.Oemplus, Keys.Add);
-        Add("-", () => SetZoom(ViewMath.Step(_zoom, -1)), Keys.OemMinus, Keys.Subtract);
-        Add("0", () => SetZoom(1), Keys.D0, Keys.NumPad0);
-        Add("H", ToggleHidden, Keys.H);
-        Add("P", TogglePaused, Keys.P);
-        Add("L", ToggleLock, Keys.L);
-        Add("X", QuitKey, Keys.X); // not Q: that is NgernKao's
-        return taken;
+        _keys.Add(Shortcuts.ZoomIn, () => StepZoom(+1));
+        _keys.Add(Shortcuts.ZoomOut, () => StepZoom(-1));
+        _keys.Add(Shortcuts.ZoomReset, () => SetZoom(1));
+        _keys.Add(Shortcuts.Hide, ToggleHidden);
+        _keys.Add(Shortcuts.Pause, TogglePaused);
+        _keys.Add(Shortcuts.Lock, ToggleLock);
+        _keys.Add(Shortcuts.Quit, QuitKey);
+        _keys.Add(Shortcuts.Ring, ToggleRing);
     }
 
-    static string ZoomText(double z) => z.ToString("0.##", CultureInfo.InvariantCulture) + "x";
+    static string ZoomText(double z) => z == ViewMath.Whole ? "whole" : z.ToString("0.##", CultureInfo.InvariantCulture) + "x";
 
     void SetZoom(double zoom)
     {
@@ -127,6 +138,121 @@ public sealed class TrayApp : ApplicationContext
         ShowZoom();
         _settings = _settings with { Zoom = zoom }; // here only: --zoom is for one run
         Remember();
+    }
+
+    // Whether seeing everything needs a smaller picture. A window: perhaps.
+    bool WholeIsSmaller => _only > 0 || ViewMath.Fit(_main.Width, _main.Height, _output.Width, _output.Height) < 0.999;
+
+    void StepZoom(int direction) => SetZoom(ViewMath.Step(_zoom, direction, WholeIsSmaller));
+
+    void ToggleRing() => SetMarks(_settings with { Ring = !_settings.Ring });
+
+    MarkStyle MarksNow => new(_settings.Ring, _settings.MarkColor, _settings.Clicks);
+
+    void SetMarks(Settings changed)
+    {
+        _settings = changed;
+        if (_loop != null) _loop.Marks = MarksNow;
+        ShowMarks();
+        Remember();
+    }
+
+    void ShowMarks()
+    {
+        (_ringItem.Checked, _clicksItem.Checked) = (_settings.Ring, _settings.Clicks);
+        foreach (ToolStripMenuItem i in _colorItem.DropDownItems) i.Checked = (int)i.Tag! == _settings.MarkColor;
+    }
+
+    // Every screen but the main one, from left to right.
+    static List<(Screen Screen, string? Id, string Name)> ExtraScreens()
+    {
+        var known = Monitors.All();
+        return Screen.AllScreens.Where(s => !s.Primary).OrderBy(s => s.Bounds.X).ThenBy(s => s.Bounds.Y)
+            .Select(s => known.TryGetValue(s.DeviceName, out var m) ? (s, (string?)m.Id, m.Name) : (s, null, "")).ToList();
+    }
+
+    void ListScreens()
+    {
+        var screens = ExtraScreens();
+        var items = new List<ToolStripItem>
+        {
+            new ToolStripMenuItem("อัตโนมัติ (จอแรกที่พบ)", null, (_, _) => ChooseScreen(null)) { Checked = _settings.ExtraScreen == null },
+        };
+        foreach (var (screen, id, name) in screens)
+        {
+            var text = $"{(name == "" ? "จอเสริม" : name)}  {screen.Bounds.Width}x{screen.Bounds.Height}  ({Side(screen.Bounds)})";
+            items.Add(new ToolStripMenuItem(text.Replace("&", "&&"), null, (_, _) => ChooseScreen(id)) { Checked = id != null && id == _settings.ExtraScreen, Enabled = id != null });
+        }
+        if (_settings.ExtraScreen is { } wanted && screens.All(s => s.Id != wanted))
+            items.Add(new ToolStripMenuItem("จอที่เลือกไว้ (ไม่ได้ต่ออยู่)") { Checked = true, Enabled = false });
+        foreach (var old in _screenItem.DropDownItems.Cast<ToolStripItem>().ToList()) old.Dispose();
+        _screenItem.DropDownItems.AddRange(items.ToArray());
+        _screenItem.Enabled = _preview == null;
+    }
+
+    // Where a screen is, seen from the main one.
+    static string Side(Rectangle r)
+    {
+        var main = Screen.PrimaryScreen!.Bounds;
+        return r.Left >= main.Right ? "ด้านขวา" : r.Right <= main.Left ? "ด้านซ้าย" : r.Bottom <= main.Top ? "ด้านบน" : "ด้านล่าง";
+    }
+
+    void ListWindows()
+    {
+        var items = new List<ToolStripItem>
+        {
+            new ToolStripMenuItem("ทั้งจอหลัก", null, (_, _) => ShowOnly(0)) { Checked = _only == 0 },
+            new ToolStripSeparator(),
+        };
+        if (_only == ViewLoop.NoWindow) items.Add(new ToolStripMenuItem("หน้าต่างที่เลือกไว้ปิดไปแล้ว (จอเสริมเป็นสีดำ)") { Checked = true, Enabled = false });
+        foreach (var (window, title) in AppWindows.All())
+        {
+            var text = title.Length > 60 ? title[..60] + "…" : title;
+            items.Add(new ToolStripMenuItem(text.Replace("&", "&&"), null, (_, _) => ShowOnly(window)) { Checked = window == _only });
+        }
+        foreach (var old in _showItem.DropDownItems.Cast<ToolStripItem>().ToList()) old.Dispose();
+        _showItem.DropDownItems.AddRange(items.ToArray());
+    }
+
+    // Not remembered: the next start shows the whole main screen.
+    void ShowOnly(nint window)
+    {
+        _only = window;
+        ShowZoom();
+        if (_loop != null) _loop.Window = window;
+        ShowState();
+    }
+
+    void WindowGone(nint window)
+    {
+        if (window != _only) return; // another one was chosen meanwhile
+        ShowOnly(ViewLoop.NoWindow);
+        Balloon("หน้าต่างที่แสดงอยู่ปิดไปแล้วหรือแสดงไม่ได้ จอเสริมเป็นสีดำ\nเลือกใหม่ได้จากเมนู \"แสดงอะไร\"");
+    }
+
+    void ChooseScreen(string? id)
+    {
+        if (id == _settings.ExtraScreen) return;
+        var before = _form?.Bounds;
+        _settings = _settings with { ExtraScreen = id };
+        Remember();
+        var screens = ExtraScreens();
+        var now = Settings.Pick(screens.Select(s => s.Id).ToList(), id);
+        if (_preview == null && now >= 0 && screens[now].Screen.Bounds != before) StartView(false);
+    }
+
+    void ToggleAwake()
+    {
+        _settings = _settings with { KeepAwake = !_settings.KeepAwake };
+        KeepAwake();
+        Remember();
+    }
+
+    // Only while the audience is looking: hidden or waiting, the PC may sleep.
+    void KeepAwake()
+    {
+        _awakeItem.Checked = _settings.KeepAwake;
+        Native.KeepAwake(_settings.KeepAwake && !_hidden && _preview == null && _form != null && !_closing);
     }
 
     Motion MotionNow => new(Motion.Levels[_settings.Smooth], _settings.QuietZone);
@@ -147,7 +273,10 @@ public sealed class TrayApp : ApplicationContext
 
     void ShowZoom()
     {
-        foreach (var i in _zoomItems) i.Checked = Math.Abs((double)i.Tag! - _zoom) < 0.001;
+        if (_main.IsEmpty) return; // the screens are not known yet
+        var zoom = ViewMath.Known(_zoom, WholeIsSmaller);
+        foreach (var i in _zoomItems) i.Checked = Math.Abs((double)i.Tag! - zoom) < 0.001;
+        _zoomItems[0].Enabled = WholeIsSmaller;
     }
 
     void ToggleHidden()
@@ -204,7 +333,7 @@ public sealed class TrayApp : ApplicationContext
         if (_mirror == null) return;
         _mirror.Opacity = _opacity / 100.0;
         var live = _mirror.Visible && !_hidden && _loop != null && _preview == null;
-        _mirror.ShowPicture(live, _output, _hidden ? "ซ่อนอยู่ ผู้ชมเห็นหน้าจอที่อยู่ข้างหลัง" : "ยังไม่ได้แสดงบนจอเสริม", _hidden ? "ซ่อนอยู่" : _paused ? "หยุดภาพอยู่" : live ? "แสดงสด" : "รอจอเสริม");
+        _mirror.ShowPicture(live, _output, _hidden ? "ซ่อนอยู่ ผู้ชมเห็นหน้าจอที่อยู่ข้างหลัง" : "ยังไม่ได้แสดงบนจอเสริม", _hidden ? "ซ่อนอยู่" : _paused ? "หยุดภาพอยู่" : live ? (_only == 0 ? "แสดงสด" : _only == ViewLoop.NoWindow ? "จอดำ ไม่มีหน้าต่างที่เลือก" : "แสดงสด เฉพาะหน้าต่าง") : "รอจอเสริม");
         if (_loop != null) _loop.Mirror = live ? _mirror.Picture : 0;
     }
 
@@ -256,13 +385,51 @@ public sealed class TrayApp : ApplicationContext
 
     void ShowHelp()
     {
+        _keys.Retry();
         if (_help == null)
         {
-            _help = new HelpForm(_taken, _icon.Icon!);
+            _help = new HelpForm(_chords, _keys.Taken, _icon.Icon!);
             _help.FormClosed += (_, _) => _help = null;
             _help.Show();
         }
         _help.Activate();
+    }
+
+    void ChooseKeys()
+    {
+        if (_keysForm == null)
+        {
+            _keysForm = new KeysForm(_chords, _keys.IsFree, chords =>
+            {
+                _chords = chords;
+                _settings = _settings with { Keys = Shortcuts.Changes(chords) };
+                SetKeys();
+                TellTaken();
+                _help?.Close(); // it shows the old ones
+                Remember();
+            }, _icon.Icon!);
+            _keysForm.FormClosed += (_, _) => _keysForm = null;
+            _keysForm.Show();
+        }
+        _keysForm.Activate();
+    }
+
+    void SetKeys()
+    {
+        _keys.Set(_chords);
+        string? Text(string action) => _chords[action]?.ToString();
+        _hideItem.ShortcutKeyDisplayString = Text(Shortcuts.Hide);
+        _pauseItem.ShortcutKeyDisplayString = Text(Shortcuts.Pause);
+        _lockItem.ShortcutKeyDisplayString = Text(Shortcuts.Lock);
+        _ringItem.ShortcutKeyDisplayString = Text(Shortcuts.Ring);
+        _quitItem.ShortcutKeyDisplayString = Text(Shortcuts.Quit) is { } quit ? quit + " สองครั้ง" : null;
+        _zoomItems.Find(i => (double)i.Tag! == 1)!.ShortcutKeyDisplayString = Text(Shortcuts.ZoomReset);
+    }
+
+    void TellTaken()
+    {
+        if (_keys.Taken.Count > 0)
+            Balloon("ปุ่มลัดถูกโปรแกรมอื่นใช้อยู่: " + string.Join(", ", _keys.Taken.Select(a => _chords[a])) + "\nเปลี่ยนได้จากเมนู \"ตั้งปุ่มลัด…\" ที่ไอคอนนี้");
     }
 
     void StartView(bool first)
@@ -270,7 +437,9 @@ public sealed class TrayApp : ApplicationContext
         StopView();
         var main = Screen.PrimaryScreen!;
         _main = main.Bounds;
-        var extra = Screen.AllScreens.FirstOrDefault(s => !s.Primary);
+        var screens = ExtraScreens();
+        var chosen = Settings.Pick(screens.Select(s => s.Id).ToList(), _settings.ExtraScreen);
+        var extra = chosen < 0 ? null : screens[chosen].Screen;
         if (_preview == null && extra == null)
         {
             Status("ไม่พบจอเสริม กำลังรอ…");
@@ -287,13 +456,15 @@ public sealed class TrayApp : ApplicationContext
 
         var output = _preview is { } size ? new Rectangle(Point.Empty, size) : extra!.Bounds;
         _output = output.Size;
+        ShowZoom();
         Log.Write($"Start: main {main.Bounds}, extra {output}{(_preview != null ? " (preview)" : "")}, zoom {ZoomText(_zoom)}");
         var form = new OutputForm(output, _preview != null);
         form.FormClosed += (_, e) => { if (ReferenceEquals(form, _form)) Quit("window closed, " + e.CloseReason); }; // the preview's X
         _form = form;
         if (!_hidden) form.Show();
         _startedAt = Stopwatch.GetTimestamp();
-        _loop = new ViewLoop(form.Handle, main.Bounds, output.Size, _zoom, MotionNow, _paused, _hidden, _options.Pattern,
+        _loop = new ViewLoop(form.Handle, main.Bounds, output.Size, _zoom, MotionNow, MarksNow, _paused, _hidden, _options.Pattern, _only,
+            w => _ui.BeginInvoke(() => { if (ReferenceEquals(form, _form)) WindowGone(w); }),
             e => _ui.BeginInvoke(() => { if (ReferenceEquals(form, _form)) OnFailed(e); }));
         Status($"จอหลัก {main.Bounds.Width}x{main.Bounds.Height} → {(_preview != null ? "จำลอง" : "จอเสริม")} {output.Width}x{output.Height}");
         KeepMouse();
@@ -309,6 +480,7 @@ public sealed class TrayApp : ApplicationContext
         form?.Dispose();
         KeepMouse();
         UpdateMirror();
+        KeepAwake();
     }
 
     // A changed resolution, a graphics card reset: start again. Give up only
@@ -352,9 +524,10 @@ public sealed class TrayApp : ApplicationContext
         (_hideItem.Checked, _pauseItem.Checked, _lockItem.Checked) = (_hidden, _paused, _lock);
         _status.Text = _state;
         _icon.Icon = _hidden ? _hiddenIcon : _paused ? _pausedIcon : _live;
-        var tip = "DemoView — " + (_hidden ? "ซ่อนอยู่ — " : "") + (_paused ? "หยุดภาพอยู่ — " : "") + _state;
+        var tip = "DemoView — " + (_hidden ? "ซ่อนอยู่ — " : "") + (_only == 0 ? "" : _only == ViewLoop.NoWindow ? "จอดำ ไม่มีหน้าต่างที่เลือก — " : "เฉพาะหน้าต่าง — ") + (_paused ? "หยุดภาพอยู่ — " : "") + _state;
         _icon.Text = tip.Length > 120 ? tip[..120] : tip;
         UpdateMirror();
+        KeepAwake();
     }
 
     void Balloon(string text) => _icon.ShowBalloonTip(5000, "DemoView", text, ToolTipIcon.Info);
@@ -367,6 +540,7 @@ public sealed class TrayApp : ApplicationContext
         _quitOnce.Stop();
         if (_save.Enabled) SaveNow();
         _help?.Close();
+        _keysForm?.Close();
         SystemEvents.DisplaySettingsChanged -= OnDisplayChanged;
         StopView();
         _mirror?.Dispose();
