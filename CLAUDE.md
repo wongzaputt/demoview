@@ -64,8 +64,8 @@ only one runs at a time and it locks its files.
   the picture although the microphone's clock is never exactly right. Pure arithmetic.
 - `src/DemoView/HelpForm.cs` — "คู่มือการใช้": every hotkey in Thai. Keep it, the README and
   `Shortcuts.All` in step.
-- `src/DemoView/MirrorForm.cs` — small window on the main screen with what the audience sees.
-  `Gpu.SetMirror` draws it: a second swap chain, after the extra screen's.
+- `src/DemoView/MirrorForm.cs` — small window on the main screen with what the audience sees, or what goes
+  into the video (`TrayApp.MirrorsVideo` decides). `Gpu.SetMirror` draws it: a second swap chain, after the extra screen's.
 - `src/DemoView/OutputForm.cs` — the borderless window on the extra screen, or the preview.
 - `src/DemoView/Capture/CaptureSession.cs` — Windows.Graphics.Capture of a screen or a window.
   `ScreenSource.cs` is the whole main screen. `WindowSource.cs` is one window, put together from
@@ -92,7 +92,7 @@ only one runs at a time and it locks its files.
 - Hotkeys: Ctrl+Alt+Q belongs to NgernKao, another program of the owner. Do not use it: quit is Ctrl+Alt+X, twice within 2 s (owner, 31 Dec 2026).
 - `_film` is a second view loop on no screen (window 0), for the video alone: one window, or the main
   screen while there is no extra one. The audience's `_loop` knows nothing of it. The recorder gets its
-  pictures from one of the two, the mirror too. It begins at 1x (everything) with a zoom of its own that is
+  pictures from one of the two, the mirror too (`_film` before `_loop` while there is one). It begins at 1x (everything) with a zoom of its own that is
   not remembered, and ends with the recording. Ctrl+Alt+F10 follows the active window (owner's wish); the
   last picture stays until the next window has sent one. No active one (desktop, taskbar): the last stays.
 - Windows' capture calls can wait for ever. Seen on 31 Dec 2026: closing the capture of a tip that was there
@@ -116,6 +116,10 @@ only one runs at a time and it locks its files.
 - The chosen window is not remembered either: another start, another window handle.
 - Paused and hidden are never remembered: a start must not give a black or missing picture.
 - The mirror stays on the main screen, or it would cover the audience's picture.
+- The mirror has a panel for each of the two loops, and a new panel for each new loop (`MirrorForm.Renew`). A window can
+  have one flip-model swap chain only: a second loop on the same panel gets "access denied" and the mirror is black.
+- The mirror changes its height with the shape of the picture (`Settings.WithHeight`). Its place is not remembered
+  while it shows a video, nor from a preview.
 - Windows drops the mouse lock when another program comes to the front; a timer sets it again.
 - Warnings are errors.
 
@@ -206,6 +210,28 @@ was yes, showed the preview for a moment and logged an error (3 of 3; after the 
 both at once: typing 4.5 and 3.3 Mbit/s, scrolling and moving pictures 8.0 and 4.1; no picture left out.
 Text of 9 points looks the same in both, also while scrolling. **Not tested:** real work, by the owner.
 
+0.12.0, released as v0.12.0 on 1 Jan 2027, before the owner could try it (the owner's wish): while the active window is
+recorded (Ctrl+Alt+F10) the mirror shows the video's picture, and the audience's again afterwards. Written by Claude in the
+chat app while the owner was away from the PC, without Windows. What was changed:
+- `TrayApp.cs`: `MirrorsVideo`, `ToggleMirrorVideo` with its menu item, `UpdateMirror` (which loop, words, title),
+  `RecordedTime`, `Renew` before each new loop, `Remember` (what is not remembered). The mirror can now be opened in a preview
+  too, on the left so that it does not cover it; it shows words there until a video has a picture of its own.
+- `MirrorForm.cs`: two panels, `Renew`, height by shape. `Settings.cs`: `MirrorVideo` (true), `WithHeight`. Checks for both.
+- HelpForm, README.
+
+Tested on Wine with 3440x1440 + 1920x1080 and `--pattern`, in a copy with the video file writer, `SetWindowDisplayAffinity`
+and the hotkeys replaced, and the whole main screen filmed in place of the active window: start and stop 3 times, the menu choice, paused, hidden,
+extra screen off and on while recording, preview. The right picture each time, and the window back at its place.
+
+Then tested on Windows 11, with a preview window in the place of the extra screen (none was connected), the mirror's pixels read
+back and the finished files read: the real hotkey, two test programs, charmap and a real file dialog, paused, hidden, the mirror
+clicked, the menu choice; the mirror over the recorded window and over the whole filmed screen is in neither video. Started and stopped
+14 times, down to at once, and the menu choice 20 times in a row: never black. Opacity 40%, moved, resized, started again. 120 pictures a second with the mirror
+open and closed, none left out. Three times unplugged and replugged inside the program, both view threads made stuck: the mirror comes back.
+One fault found and repaired: around the middle of the screen the mirror did not come back to its place after a recording
+(70 pixels off, only when the extra screen has another shape than the video); `MirrorForm._before` now keeps it.
+**Not tested yet:** a real extra screen, a real unplug, the owner's own programs. The owner will try it in the week after.
+
 `.github/workflows/build.yml` checks and builds every push to main and every pull request. To
 release: set `DvVersion` in `Directory.Build.props`, commit, then push the tag `v` + that version;
 the workflow makes the GitHub Release with `DemoView.exe`. Before that its job `attest` signs
@@ -217,7 +243,7 @@ without a message, look at `CaptureSession.cs` first, and at the last log line.
 
 ## Next
 
-Phases 2 and 3 and recording are done. Nothing is agreed after them. Left out of recording on purpose: the sound of
+Phases 2 and 3 and recording are done. First the owner tries 0.12.0 on a real extra screen (see Status). Nothing is agreed after that. Left out of recording on purpose: the sound of
 programs, a camera, cutting.
 
 Start a phase only after the owner has tried the one before it on real screens.

@@ -17,7 +17,7 @@ public sealed class TrayApp : ApplicationContext
     readonly System.Windows.Forms.Timer _restart = new();
     readonly System.Windows.Forms.Timer _mouse = new() { Interval = 200 };
     readonly System.Windows.Forms.Timer _quitOnce = new() { Interval = 2000 };
-    readonly ToolStripMenuItem _hideItem, _pauseItem, _lockItem, _mirrorItem;
+    readonly ToolStripMenuItem _hideItem, _pauseItem, _lockItem, _mirrorItem, _mirrorVideoItem;
     readonly ToolStripMenuItem _opacityItem = new("ความทึบของหน้าต่างตัวอย่าง");
     readonly ToolStripMenuItem _smoothItem = new("ความนุ่มของการเลื่อน"), _quietItem, _awakeItem, _screenItem = new("จอเสริมที่ใช้"), _showItem = new("แสดงอะไร"), _colorItem = new("สีของวงรอบเมาส์"), _ringItem, _clicksItem, _quitItem, _recordItem, _recordWindowItem, _microphoneItem = new("ไมโครโฟน"), _videoItem = new("ขนาดไฟล์วิดีโอ");
     nint _only; // the window that is shown; 0 = the whole main screen
@@ -66,6 +66,7 @@ public sealed class TrayApp : ApplicationContext
         _pauseItem = new("หยุดภาพชั่วคราว", null, (_, _) => TogglePaused());
         _lockItem = new("ล็อกเมาส์ไว้ในจอหลัก", null, (_, _) => ToggleLock());
         _mirrorItem = new("แสดงตัวอย่างจอเสริมบนจอหลัก", null, (_, _) => ToggleMirror());
+        _mirrorVideoItem = new("ตัวอย่างแสดงภาพในวิดีโอ ระหว่างบันทึกหน้าต่าง", null, (_, _) => ToggleMirrorVideo());
         foreach (var (name, level) in new[] { ("ปิด (ตามเมาส์ทันที)", 0), ("น้อย", 1), ("กลาง", 2), ("มาก", 3) })
             _smoothItem.DropDownItems.Add(new ToolStripMenuItem(name, null, (_, _) => SetMotion(level, _settings.QuietZone)) { Tag = level });
         _quietItem = new("โซนนิ่ง (เลื่อนเมื่อเมาส์ใกล้ขอบภาพ)", null, (_, _) => SetMotion(_settings.Smooth, !_settings.QuietZone));
@@ -110,7 +111,7 @@ public sealed class TrayApp : ApplicationContext
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(_showItem);
         _showItem.DropDownItems.Add("…");
-        menu.Items.AddRange(new ToolStripItem[] { _hideItem, _pauseItem, _lockItem, _mirrorItem, _opacityItem });
+        menu.Items.AddRange(new ToolStripItem[] { _hideItem, _pauseItem, _lockItem, _mirrorItem, _mirrorVideoItem, _opacityItem });
         menu.Items.Add(new ToolStripSeparator());
         foreach (var z in ViewMath.ZoomSteps.Prepend(ViewMath.Whole))
         {
@@ -250,6 +251,7 @@ public sealed class TrayApp : ApplicationContext
         StopFilm();
         ShowZoom();
         ShowState();
+        if (_mirror?.Visible == true) Remember(); // moved meanwhile, perhaps
         Balloon(news switch
         {
             Recorder.News.Saved => $"บันทึกวิดีโอแล้ว: {name}\nอยู่ในโฟลเดอร์วิดีโอ",
@@ -457,8 +459,9 @@ public sealed class TrayApp : ApplicationContext
         ShowState();
     }
 
-    // What the audience sees, small, on the main screen. It is never in the
-    // picture itself: if Windows cannot leave it out, it is not shown.
+    // What the audience sees, small, on the main screen; while a video has a
+    // picture of its own, that one. It is never in the picture itself: if Windows
+    // cannot leave it out, it is not shown.
     void ToggleMirror()
     {
         if (_mirror == null)
@@ -474,7 +477,13 @@ public sealed class TrayApp : ApplicationContext
             };
         }
         if (_mirror.Visible) _mirror.Hide();
-        else if (_mirror.LeftOut) _mirror.Show();
+        else if (_mirror.LeftOut)
+        {
+            // Both begin at the lower right; the preview is to be seen too.
+            if (_preview != null && _form != null && _mirror.Bounds.IntersectsWith(_form.Bounds))
+                _mirror.Left = Screen.PrimaryScreen!.WorkingArea.Left + 16;
+            _mirror.Show();
+        }
         else Balloon("Windows เครื่องนี้กันหน้าต่างตัวอย่างออกจากจอเสริมไม่ได้ จึงไม่เปิดให้");
     }
 
@@ -485,18 +494,36 @@ public sealed class TrayApp : ApplicationContext
         Remember();
     }
 
+    void ToggleMirrorVideo()
+    {
+        _settings = _settings with { MirrorVideo = !_settings.MirrorVideo };
+        UpdateMirror();
+        Remember();
+    }
+
+    // Without an extra screen there is only the video's picture to see, and a
+    // preview window shows the audience's already.
+    bool MirrorsVideo => _filming && (_settings.MirrorVideo || _form == null || _preview != null);
+
     void UpdateMirror()
     {
         foreach (ToolStripMenuItem i in _opacityItem.DropDownItems) i.Checked = (int)i.Tag! == _opacity;
-        _opacityItem.Enabled = _preview == null;
-        _mirrorItem.Enabled = _preview == null; // the preview shows the same already
+        _mirrorVideoItem.Checked = _settings.MirrorVideo;
         _mirrorItem.Checked = _mirror?.Visible == true;
         if (_mirror == null) return;
         _mirror.Opacity = _opacity / 100.0;
-        var from = _loop ?? _film;
-        var live = _mirror.Visible && !_hidden && from != null && _preview == null;
-        _mirror.ShowPicture(live, _loop == null && _film != null ? FilmSize : _output, _hidden ? (_form == null ? "ซ่อนอยู่ วิดีโอเป็นสีดำ" : "ซ่อนอยู่ ผู้ชมเห็นหน้าจอที่อยู่ข้างหลัง") : "ยังไม่ได้แสดงบนจอเสริม", (_hidden ? "ซ่อนอยู่" : _paused ? "หยุดภาพอยู่" : live ? (_form == null ? "ภาพที่ลงวิดีโอ" : _only == 0 ? "แสดงสด" : _only == ViewLoop.NoWindow ? "จอดำ ไม่มีหน้าต่างที่เลือก" : "แสดงสด เฉพาะหน้าต่าง") : "รอจอเสริม") + (_recorder != null ? " • กำลังบันทึกวิดีโอ" : ""));
-        if (from != null) from.Mirror = live ? _mirror.Picture : 0;
+        var video = MirrorsVideo;
+        var from = video ? _film : _loop;
+        var live = _mirror.Visible && !_hidden && from != null && (video || _preview == null);
+        var words = _hidden ? (video || _form == null ? "ซ่อนอยู่ วิดีโอเป็นสีดำ" : "ซ่อนอยู่ ผู้ชมเห็นหน้าจอที่อยู่ข้างหลัง")
+            : video ? "กำลังเตรียมภาพ…"
+            : _preview != null ? "หน้าต่างจำลองแสดงภาพของผู้ชมอยู่แล้ว\nภาพในวิดีโอจะขึ้นที่นี่ เมื่อบันทึกหน้าต่างที่ใช้อยู่"
+            : "ยังไม่ได้แสดงบนจอเสริม";
+        var title = video
+            ? $"ภาพในวิดีโอ ● {RecordedTime}" + (_hidden ? " — ซ่อนอยู่" : _paused ? " — หยุดภาพอยู่" : _filmed == ViewLoop.NoWindow ? " — จอดำ ไม่มีหน้าต่างที่เลือก" : "")
+            : "ผู้ชมเห็น — " + (_hidden ? "ซ่อนอยู่" : _paused ? "หยุดภาพอยู่" : !live ? (_preview != null ? "ดูที่หน้าต่างจำลอง" : "รอจอเสริม") : _only == 0 ? "แสดงสด" : _only == ViewLoop.NoWindow ? "จอดำ ไม่มีหน้าต่างที่เลือก" : "แสดงสด เฉพาะหน้าต่าง") + (_recorder != null ? " • กำลังบันทึกวิดีโอ" : "");
+        _mirror.ShowPicture(live, video, video ? FilmSize : _output, words, title);
+        foreach (var l in Loops) l.Mirror = live && l == from ? _mirror.Picture(video) : 0;
     }
 
     void ToggleLock()
@@ -514,8 +541,9 @@ public sealed class TrayApp : ApplicationContext
         _settings = _settings with
         {
             LockMouse = _lock, MirrorOpacity = _opacity,
-            Mirror = _mirror?.Visible ?? _settings.Mirror,
-            MirrorBounds = _mirror is { } m ? [m.Left, m.Top, m.Width, m.Height] : _settings.MirrorBounds,
+            // Not from a preview, which is a trial, nor the shape of a video.
+            Mirror = _preview == null && _mirror is { } shown ? shown.Visible : _settings.Mirror,
+            MirrorBounds = _preview == null && !MirrorsVideo && _mirror is { } m ? [m.Left, m.Top, m.Width, m.Height] : _settings.MirrorBounds,
         };
         _save.Stop();
         _save.Start();
@@ -629,6 +657,7 @@ public sealed class TrayApp : ApplicationContext
         _form = form;
         if (!_hidden) form.Show();
         _startedAt = Stopwatch.GetTimestamp();
+        _mirror?.Renew(false);
         _loop = new ViewLoop(form.Handle, main.Bounds, output.Size, _zoom, MotionNow, MarksNow, _paused, _hidden, _options.Pattern, _only,
             w => _ui.BeginInvoke(() => { if (ReferenceEquals(form, _form)) WindowGone(w); }),
             e => _ui.BeginInvoke(() => { if (ReferenceEquals(form, _form)) OnFailed(e); }));
@@ -646,6 +675,7 @@ public sealed class TrayApp : ApplicationContext
     {
         _main = Screen.PrimaryScreen!.Bounds;
         _filmStartedAt = Stopwatch.GetTimestamp();
+        _mirror?.Renew(true);
         ViewLoop? film = null;
         film = _film = new ViewLoop(0, _main, FilmSize, _filmZoom, MotionNow, MarksNow, _paused, _hidden, _options.Pattern, _filmed,
             w => _ui.BeginInvoke(() => { if (ReferenceEquals(film, _film)) FilmedGone(w); }),
@@ -701,7 +731,7 @@ public sealed class TrayApp : ApplicationContext
     {
         _loop?.Stop();
         _loop = null;
-        StopFilm(); // the mirror takes its picture from one of the two only
+        StopFilm();
         var form = _form;
         _form = null; // first, so closing it is not taken for the user's X
         form?.Close();
@@ -747,13 +777,15 @@ public sealed class TrayApp : ApplicationContext
         ShowState();
     }
 
+    string RecordedTime => _recorder?.Elapsed is { } t ? t.ToString(t.TotalHours >= 1 ? @"h\:mm\:ss" : @"m\:ss", CultureInfo.InvariantCulture) : "";
+
     void ShowState()
     {
         (_hideItem.Checked, _pauseItem.Checked, _lockItem.Checked) = (_hidden, _paused, _lock);
         _status.Text = _state;
         var rec = _recorder != null;
         _icon.Icon = _hidden ? (rec ? _hiddenRec : _hiddenIcon) : _paused ? (rec ? _pausedRec : _pausedIcon) : rec ? _liveRec : _live;
-        var time = rec ? _recorder!.Elapsed.ToString(_recorder.Elapsed.TotalHours >= 1 ? @"h\:mm\:ss" : @"m\:ss", CultureInfo.InvariantCulture) : "";
+        var time = RecordedTime;
         _recordItem.Checked = rec;
         _recordWindowItem.Enabled = !rec;
         _videoItem.Enabled = !rec; // a file keeps what it began with

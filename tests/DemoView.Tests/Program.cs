@@ -113,6 +113,8 @@ True(odd.MirrorBounds == null, "settings: a window without a size is ignored");
 Equal((3, true), (Settings.FromJson("{\"Smooth\": 9}").Smooth, Settings.FromJson("{\"Smooth\": 9}").QuietZone), "settings: smoothness is corrected");
 Equal(1.25, Settings.FromJson("{\"Zoom\": 1.3}").Zoom, "settings: zoom goes to the nearest step");
 Equal(100, Settings.FromJson("{\"MirrorOpacity\": 97}").MirrorOpacity, "settings: opacity goes to the nearest step");
+True(Settings.FromJson("{}").MirrorVideo, "settings: the mirror shows the video unless told otherwise");
+True(!Settings.FromJson(new Settings { MirrorVideo = false }.ToJson()).MirrorVideo, "settings: the mirror's choice is kept");
 Equal((1, 0, 0, -1), (Settings.Pick(["a", "b"], "b"), Settings.Pick(["a", "b"], null), Settings.Pick(["a", null], "gone"), Settings.Pick([], "a")), "extra screen: the wanted one, else the first, else none");
 Equal((true, (string?)null), (new Settings().KeepAwake, new Settings().ExtraScreen), "settings: awake and automatic from the start");
 // ---- whole screen ----
@@ -200,6 +202,10 @@ Equal(Box(100, 100, 480, 270), Settings.Inside(Box(100, 100, 480, 270), area), "
 Equal(Box(1440, 100, 480, 270), Settings.Inside(Box(2500, 100, 480, 270), area), "mirror on the extra screen comes back");
 Equal(Box(0, 770, 480, 270), Settings.Inside(Box(-300, 5000, 480, 270), area), "mirror far away comes back");
 Equal(Box(0, 0, 1920, 1040), Settings.Inside(Box(int.MaxValue, int.MinValue, 9000, 9000), area), "mirror larger than the screen is shrunk");
+Equal(Box(1424, 754, 480, 270), Settings.WithHeight(Box(1424, 823, 480, 201), 270, area), "mirror below: the lower edge stays");
+Equal(Box(1424, 823, 480, 201), Settings.WithHeight(Box(1424, 754, 480, 270), 201, area), "mirror below: and back to its place");
+Equal(Box(20, 20, 480, 270), Settings.WithHeight(Box(20, 20, 480, 201), 270, area), "mirror above: the upper edge stays");
+Equal(Box(20, 20, 480, 1020), Settings.WithHeight(Box(20, 20, 480, 201), 1020, area), "mirror above: grows as far as there is room");
 
 Console.WriteLine($"{passed} passed, {failed} failed");
 return failed == 0 ? 0 : 1;

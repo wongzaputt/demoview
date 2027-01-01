@@ -2,14 +2,18 @@ using DemoView.Interop;
 
 namespace DemoView;
 
-// A small window on the main screen that shows what the audience sees. Windows
-// leaves it out of the capture, so it never appears on the extra screen.
+// A small window on the main screen that shows what the audience sees, or what
+// goes into the video when that is another picture. Windows leaves it out of the
+// capture, so it is never on the extra screen or in the video.
 // Closing only hides it: the view thread may be drawing on it.
 public sealed class MirrorForm : Form
 {
-    readonly Panel _picture = new() { BackColor = Color.Black };
+    // One for each view loop: a window can have one flip-model swap chain only, and
+    // the loops cannot hand it over at a moment that both know.
+    readonly Panel[] _pictures = [NewPicture(), NewPicture()];
     readonly Label _words = new() { ForeColor = Color.White, TextAlign = ContentAlignment.MiddleCenter, Dock = DockStyle.Fill, Font = new Font("Segoe UI", 11) };
     Size _output;
+    (Size Output, Rectangle Bounds, Rectangle Left) _before; // the last change of shape
 
     // Moved or resized by the presenter.
     public event Action? Placed;
@@ -17,8 +21,19 @@ public sealed class MirrorForm : Form
     // False: Windows would film this window. Then it must not be shown.
     public bool LeftOut { get; private set; }
 
-    // Where the view thread draws.
-    public nint Picture => _picture.Handle;
+    static Panel NewPicture() => new() { BackColor = Color.Black, Visible = false };
+
+    // Where the view thread draws: the audience's loop, or the video's.
+    public nint Picture(bool video) => _pictures[video ? 1 : 0].Handle;
+
+    // For a new loop. The one before may hang and never let go of the old place.
+    public void Renew(bool video)
+    {
+        ref var place = ref _pictures[video ? 1 : 0];
+        Controls.Remove(place);
+        place.Dispose();
+        Controls.Add(place = NewPicture());
+    }
 
     // bounds: where it was the last time.
     public MirrorForm(Icon icon, Size output, Rectangle? bounds)
@@ -31,7 +46,7 @@ public sealed class MirrorForm : Form
         ShowInTaskbar = false;
         FormBorderStyle = FormBorderStyle.SizableToolWindow;
         StartPosition = FormStartPosition.Manual;
-        Controls.Add(_picture);
+        Controls.AddRange(_pictures);
         Controls.Add(_words);
         _ = Handle; // sets LeftOut
         var area = Screen.PrimaryScreen!.WorkingArea;
@@ -73,18 +88,23 @@ public sealed class MirrorForm : Form
         if (!LeftOut) Log.Write("Windows cannot leave the mirror out of the capture");
     }
 
-    // live = false: words instead of a picture.
-    public void ShowPicture(bool live, Size output, string words, string state)
+    // live = false: words instead of a picture. video: whose picture it is.
+    public void ShowPicture(bool live, bool video, Size output, string words, string title)
     {
-        Text = "ผู้ชมเห็น — " + state;
+        Text = title;
         _words.Text = words;
         if (_output != output)
         {
+            var (area, was, frame) = (Screen.PrimaryScreen!.WorkingArea, (_output, Bounds), Height - ClientSize.Height);
+            // Not touched since the change before: exactly where it was. Around
+            // the middle of the screen WithHeight alone would not come back.
+            var back = output == _before.Output && Bounds == _before.Left;
             _output = output;
-            ClientSize = new Size(ClientSize.Width, ClientSize.Width * output.Height / output.Width);
+            Bounds = back ? Settings.Inside(_before.Bounds, area) : Settings.WithHeight(Bounds, frame + ClientSize.Width * output.Height / output.Width, area);
+            _before = (was._output, was.Bounds, Bounds);
         }
         Fit();
-        _picture.Visible = live;
+        (_pictures[0].Visible, _pictures[1].Visible) = (live && !video, live && video);
         _words.Visible = !live;
     }
 
@@ -94,13 +114,13 @@ public sealed class MirrorForm : Form
         Fit();
     }
 
-    // As large as fits, in the shape of the extra screen.
+    // As large as fits, in the shape of the picture.
     void Fit()
     {
         var c = ClientSize;
         var w = Math.Min(c.Width, c.Height * _output.Width / _output.Height);
         var h = Math.Min(c.Height, c.Width * _output.Height / _output.Width);
-        _picture.Bounds = new Rectangle((c.Width - w) / 2, (c.Height - h) / 2, w, h);
+        foreach (var p in _pictures) p.Bounds = new Rectangle((c.Width - w) / 2, (c.Height - h) / 2, w, h);
     }
 
     protected override void OnFormClosing(FormClosingEventArgs e)

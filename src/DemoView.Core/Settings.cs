@@ -21,6 +21,7 @@ public sealed record Settings
     public int Video { get; init; }                // index in Recording.BitRates
     public bool Mirror { get; init; }
     public int MirrorOpacity { get; init; } = 100; // per cent
+    public bool MirrorVideo { get; init; } = true; // while a video has a picture of its own: that one
     public int[]? MirrorBounds { get; init; }      // x, y, width, height; null = the usual place
 
     static readonly JsonSerializerOptions Format = new() { WriteIndented = true };
@@ -50,6 +51,15 @@ public sealed record Settings
         if (wanted != null)
             for (var i = 0; i < connected.Count; i++) if (connected[i] == wanted) return i;
         return connected.Count > 0 ? 0 : -1;
+    }
+
+    // The same window with another height, for a picture of another shape. In
+    // the lower half of the screen its lower edge stays, so that it does not
+    // run off the screen.
+    public static Rectangle WithHeight(Rectangle window, int height, Rectangle area)
+    {
+        var low = window.Y + window.Height / 2.0 > area.Y + area.Height / 2.0;
+        return Inside(new Rectangle(window.X, low ? window.Bottom - height : window.Y, window.Width, height), area);
     }
 
     // The whole window inside the area, moved and shrunk no more than needed.
