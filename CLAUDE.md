@@ -247,7 +247,7 @@ then the break, never live); both kinds of video, also begun during a break or w
 in between; picture missing, broken, 6000x3000 on its side; quit with the file dialog open; the tests of 0.12.0 again.
 The white flash at every start of the window is older and is repaired here too. **Not tested:** a real extra screen, a real unplug, the owner.
 
-0.14.0, not released: pause the recording (Ctrl+Alt+F8) and go on in the same file. Measured in finished files with a flashing window and
+0.14.0, released as v0.14.0 on 1 Jan 2027, before it was tried on a real extra screen (the owner's wish): pause the recording (Ctrl+Alt+F8) and go on in the same file. Measured in finished files with a flashing window and
 a simulated microphone, three at once, 42 s with about 10 pauses each at random, clock right and wrong by 0.1% both ways: picture
 after sound from -19 to 35 ms, no more than without pauses; no flash and no tick from inside a pause; the length right within 0.03 s.
 Also: paused before it began, stopped and quit while paused, screens changed and the film loop restarted during a pause, the real
