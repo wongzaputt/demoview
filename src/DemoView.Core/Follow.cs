@@ -17,30 +17,47 @@ public sealed class Follow(int mainW, int mainH, int outW, int outH)
 
     Spring _x, _y, _zoom; // the centre in main-screen pixels; the zoom as a logarithm
     double _targetX, _targetY, _targetZoom;
-    bool _started;
+    bool _started, _placed, _held, _returning;
 
     // The next step is a jump: after a pause there is nothing to glide from.
     public void Restart() => _started = false;
 
-    public View Step(double zoom, double mouseX, double mouseY, double seconds, Motion motion)
+    // held: the view stays where it is, the mouse may leave it. Zoom goes in and
+    // out around its middle.
+    public View Step(double zoom, double mouseX, double mouseY, double seconds, Motion motion, bool held = false)
     {
+        held &= _placed; // the first picture is where the mouse is
+        if (held)
+        {
+            if (!_held) // also in the middle of a movement: here
+            {
+                (_targetX, _targetY) = (_x.At, _y.At);
+                _x.Stop();
+                _y.Stop();
+            }
+            _returning = true;
+        }
+        _held = held;
         zoom = ViewMath.Effective(mainW, mainH, outW, outH, zoom);
         var (halfW, halfH) = Half(zoom);
-        if (!_started || zoom != _targetZoom || !motion.Quiet) (_targetX, _targetY) = (mouseX, mouseY);
+        if (!held && (!_started || zoom != _targetZoom || !motion.Quiet)) (_targetX, _targetY) = (mouseX, mouseY);
         _targetZoom = zoom;
-        _targetX = Inside(Near(_targetX, mouseX, halfW * QuietPart), halfW, mainW);
-        _targetY = Inside(Near(_targetY, mouseY, halfH * QuietPart), halfH, mainH);
+        _targetX = Inside(held ? _targetX : Near(_targetX, mouseX, halfW * QuietPart), halfW, mainW);
+        _targetY = Inside(held ? _targetY : Near(_targetY, mouseY, halfH * QuietPart), halfH, mainH);
 
         var time = _started ? motion.Seconds : 0;
-        _started = true;
+        _started = _placed = true;
         _zoom.Move(Math.Log(zoom), seconds, time, 0.0005);
         var now = _zoom.At == Math.Log(zoom) ? zoom : Math.Exp(_zoom.At);
         _x.Move(_targetX, seconds, time, 0.05);
         _y.Move(_targetY, seconds, time, 0.05);
 
         (halfW, halfH) = Half(now);
-        _x.At = Inside(Near(_x.At, mouseX, halfW * MousePart), halfW, mainW);
-        _y.At = Inside(Near(_y.At, mouseY, halfH * MousePart), halfH, mainH);
+        var (nearX, nearY) = (Inside(Near(_x.At, mouseX, halfW * MousePart), halfW, mainW), Inside(Near(_y.At, mouseY, halfH * MousePart), halfH, mainH));
+        // Let go with the mouse outside: the view glides there, it does not jump.
+        if (_returning && !held) _returning = Math.Abs(nearX - _x.At) + Math.Abs(nearY - _y.At) > 0.5;
+        if (_returning) (nearX, nearY) = (Inside(_x.At, halfW, mainW), Inside(_y.At, halfH, mainH));
+        (_x.At, _y.At) = (nearX, nearY);
         return ViewMath.Compute(mainW, mainH, outW, outH, now, _x.At, _y.At);
     }
 
@@ -55,6 +72,8 @@ public sealed class Follow(int mainW, int mainH, int outW, int outH)
     {
         public double At;
         double _speed;
+
+        public void Stop() => _speed = 0;
 
         public void Move(double target, double seconds, double time, double close)
         {

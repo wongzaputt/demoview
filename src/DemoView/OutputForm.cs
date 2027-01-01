@@ -56,6 +56,9 @@ public sealed class OutputForm : Form
         if (_preview && !Native.SetWindowDisplayAffinity(Handle, 0x11)) Log.Write("The preview window shows up in the capture");
     }
 
+    // Until the first picture, which takes its place: else Windows shows white.
+    protected override void OnPaint(PaintEventArgs e) => e.Graphics.Clear(Color.Black);
+
     protected override void OnShown(EventArgs e)
     {
         base.OnShown(e);

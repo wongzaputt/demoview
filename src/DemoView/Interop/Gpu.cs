@@ -128,7 +128,7 @@ public sealed unsafe partial class Gpu : IDisposable
         """;
 
     nint _device, _context, _dxgi, _swap, _target, _vs, _ps, _constants, _sharp, _smooth, _picture, _pictureView, _frozen, _frozenView;
-    nint _black, _mirror, _mirrorTarget, _psSmall;
+    nint _black, _mirror, _mirrorTarget, _psSmall, _card, _cardView;
     int _width, _height, _mirrorScale, _frozenWidth, _frozenHeight;
 
     public nint DxgiDevice => _dxgi;
@@ -305,6 +305,19 @@ public sealed unsafe partial class Gpu : IDisposable
 
     public void Unfreeze() { Com.Release(ref _frozenView); Com.Release(ref _frozen); }
 
+    // Shown in place of every picture, a frozen one too, until null. It has the
+    // size of the whole output.
+    public void SetCard(uint[]? pixels)
+    {
+        Com.Release(ref _cardView); Com.Release(ref _card);
+        if (pixels == null) return;
+        _card = NewTexture(_width, _height);
+        fixed (uint* data = pixels)
+            ((delegate* unmanaged[Stdcall]<nint, nint, uint, void*, void*, uint, uint, void>)Com.Table(_context)[48])
+                (_context, _card, 0, null, data, (uint)_width * 4, 0);
+        _cardView = NewView(_card);
+    }
+
     public void BlackPicture()
     {
         if (_black == 0)
@@ -373,7 +386,7 @@ public sealed unsafe partial class Gpu : IDisposable
 
     void Render(in View v, in Marks marks, nint target, float scale, nint shader, nint sampler, float x = 0, float y = 0)
     {
-        double w = _frozen != 0 ? _frozenWidth : PictureWidth, h = _frozen != 0 ? _frozenHeight : PictureHeight;
+        var (w, h) = _card != 0 ? (_width, _height) : _frozen != 0 ? (_frozenWidth, _frozenHeight) : ((double)PictureWidth, (double)PictureHeight);
         var part = new Part
         {
             U = (float)(v.SrcX / w), V = (float)(v.SrcY / h),
@@ -384,7 +397,7 @@ public sealed unsafe partial class Gpu : IDisposable
         part.Marks.Line = Math.Max(marks.Line, scale); // not thinner than a pixel of the mirror
         var vp = new Viewport { X = x + v.DstX / scale, Y = y + v.DstY / scale, W = v.DstW / scale, H = v.DstH / scale, Far = 1 };
         Clear(target);
-        Paint(part, target, vp, shader, sampler, _frozenView != 0 ? _frozenView : _pictureView);
+        Paint(part, target, vp, shader, sampler, _cardView != 0 ? _cardView : _frozenView != 0 ? _frozenView : _pictureView);
     }
 
     void Clear(nint target)
@@ -419,6 +432,7 @@ public sealed unsafe partial class Gpu : IDisposable
         SetRecording(default);
         Com.Release(ref _psLight); Com.Release(ref _psTint);
         Unfreeze();
+        SetCard(null);
         Com.Release(ref _black); Com.Release(ref _pictureView); Com.Release(ref _picture);
         Com.Release(ref _sharp); Com.Release(ref _smooth); Com.Release(ref _constants);
         Com.Release(ref _ps); Com.Release(ref _psSmall); Com.Release(ref _vs);

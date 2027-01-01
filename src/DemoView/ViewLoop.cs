@@ -14,7 +14,8 @@ public sealed class ViewLoop
     readonly bool _pattern;
     readonly Action<Exception> _failed;
     readonly Thread _thread;
-    volatile bool _stop, _paused, _hidden;
+    volatile bool _stop, _paused, _hidden, _held;
+    volatile BreakCard? _card;
     volatile Motion _motion;
     volatile MarkStyle _marks;
     volatile Recorder? _recorder;
@@ -29,6 +30,13 @@ public sealed class ViewLoop
     public bool Paused { set => _paused = value; }
     // The window cannot be seen: keep up with the main screen, draw nothing.
     public bool Hidden { set => _hidden = value; }
+
+    // The view stays where it is, whatever the mouse does. The picture goes on.
+    public bool Held { set => _held = value; }
+
+    // A break: this is shown in place of everything else, also a paused picture.
+    // As large as the output; null = no break.
+    public BreakCard? Card { set => _card = value; }
 
     // How softly the view follows the mouse.
     public Motion Motion { set => _motion = value; }
@@ -66,10 +74,10 @@ public sealed class ViewLoop
     // gone: the shown window was closed or cannot be shown; also on the view thread.
     // window: 0 = on no screen, only for a recording.
     // failed is called on the view thread, after everything was let go.
-    public ViewLoop(nint window, Rectangle main, Size output, double zoom, Motion motion, MarkStyle marks, bool paused, bool hidden, bool pattern, nint only, Action<nint> gone, Action<Exception> failed)
+    public ViewLoop(nint window, Rectangle main, Size output, double zoom, Motion motion, MarkStyle marks, bool paused, bool hidden, BreakCard? card, bool pattern, nint only, Action<nint> gone, Action<Exception> failed)
     {
         (_only, _gone) = (only, gone);
-        (_motion, _marks, _paused, _hidden) = (motion, marks, paused, hidden);
+        (_motion, _marks, _paused, _hidden, _card) = (motion, marks, paused, hidden, card); // before the first picture
         (_window, _main, _output, _zoom, _pattern, _failed) = (window, main, output, zoom, pattern, failed);
         _thread = new Thread(Run) { IsBackground = true, Name = "view", Priority = ThreadPriority.AboveNormal };
         _thread.Start();
@@ -126,6 +134,8 @@ public sealed class ViewLoop
         bool frozen = false, dirty = false;
         nint mirror = 0;
         Recorder? recorder = null;
+        BreakCard? card = null;
+        var whole = new View(0, 0, _output.Width, _output.Height, 0, 0, _output.Width, _output.Height, 1);
         var clicks = new Clicks();
         Gpu.Marks marks = default, shownMarks = default;
         var held = Native.MouseButtons();
@@ -139,6 +149,13 @@ public sealed class ViewLoop
             if (Volatile.Read(ref _mirror) is var wanted && wanted != mirror)
             {
                 gpu.SetMirror(mirror = wanted);
+                dirty = true;
+            }
+
+            if (_card is var wantedCard && wantedCard != card)
+            {
+                card = wantedCard;
+                gpu.SetCard(card?.Pixels);
                 dirty = true;
             }
 
@@ -181,7 +198,7 @@ public sealed class ViewLoop
                     // At once, before anything that may take its time: the old
                     // picture may be what the presenter wants to hide.
                     gpu.BlackPicture();
-                    if (!_hidden) gpu.Draw(view, default);
+                    if (!_hidden) gpu.Draw(card != null ? whole : view, default);
                 }
                 source?.Dispose();
                 source = null;
@@ -243,7 +260,7 @@ public sealed class ViewLoop
             var now = Stopwatch.GetTimestamp();
             var seconds = Math.Min(0.1, Stopwatch.GetElapsedTime(last, now).TotalSeconds);
             last = now;
-            if (!frozen || view == default) view = follow.Step(zoom, mouseX, mouseY, seconds, _motion);
+            if (!frozen || view == default) view = follow.Step(zoom, mouseX, mouseY, seconds, _motion, _held);
 
             var style = _marks;
             var buttons = Native.MouseButtons();
@@ -255,11 +272,11 @@ public sealed class ViewLoop
             }
             held = buttons;
             if (!frozen) marks = Marked(view, style, under && style.Ring && Native.PointerVisible(), mouseX, mouseY, clicks);
-            dirty |= (fresh && !frozen) || view != shown || !marks.Same(shownMarks);
+            if (card == null) dirty |= (fresh && !frozen) || view != shown || !marks.Same(shownMarks);
             if (recorder != null)
             {
                 while (gpu.TakeRecorded(recorder.Spare, out var number, out var picture)) recorder.Add(number, picture);
-                if (recorder.Due(out var next)) gpu.Record(view, marks, next, _hidden);
+                if (recorder.Due(out var next)) gpu.Record(card != null ? whole : view, card != null ? default : marks, next, _hidden);
             }
             if (_hidden)
             {
@@ -269,7 +286,7 @@ public sealed class ViewLoop
             else if (dirty)
             {
                 (shown, shownMarks) = (view, marks);
-                dirty = !gpu.Draw(view, marks); // not visible right now: try again
+                dirty = !gpu.Draw(card != null ? whole : view, card != null ? default : marks); // not visible right now: try again
                 if (dirty) Thread.Sleep(100);
                 else if (_window == 0) WaitForRefresh(); // no screen sets the pace
             }

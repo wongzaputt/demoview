@@ -21,7 +21,7 @@ Talk to the owner in Thai. UI text and README are Thai; code, comments and this 
   What was committed once stays in the history, so check `git diff --staged` before a commit.
 - Pictures for the README or an issue: the program films the whole screen. Use an empty desktop
   or `--pattern`, never a screen with real work on it.
-- The log holds screen sizes, states and errors only. Never log window titles or pictures.
+- The log holds screen sizes, states and errors only. Never log window titles or pictures, nor the break's words or the name of its file.
 - Settings belong to each PC, in `%APPDATA%\DemoView\settings.json`, never in the repository.
 - Private notes go in `CLAUDE.local.md`, which git ignores.
 - Commit with the owner's GitHub noreply address (`git config user.email`).
@@ -60,12 +60,13 @@ only one runs at a time and it locks its files.
 - `src/DemoView/Recorder.cs` — one recording, with two threads of its own (pictures, sound). It outlives
   the view thread. `Interop/GpuRecording.cs` makes the pictures, `Interop/Microphone.cs` is WASAPI,
   `Interop/MediaWriter.cs` is Media Foundation (H.264, AAC, fragmented MP4).
-- `src/DemoView.Core/Recording.cs` — video size, picture times, and `SoundTrack`: keeps the sound with
+- `src/DemoView.Core/Recording.cs` — video size, picture times, `Cuts` (a paused recording: where a moment is in the file), and `SoundTrack`: keeps the sound with
   the picture although the microphone's clock is never exactly right. Pure arithmetic.
 - `src/DemoView/HelpForm.cs` — "คู่มือการใช้": every hotkey in Thai. Keep it, the README and
   `Shortcuts.All` in step.
 - `src/DemoView/MirrorForm.cs` — small window on the main screen with what the audience sees, or what goes
   into the video (`TrayApp.MirrorsVideo` decides). `Gpu.SetMirror` draws it: a second swap chain, after the extra screen's.
+- `src/DemoView/BreakCard.cs` — the picture of the break screen (words, or a file). `BreakForm.cs` is "ตั้งหน้าพัก…".
 - `src/DemoView/OutputForm.cs` — the borderless window on the extra screen, or the preview.
 - `src/DemoView/Capture/CaptureSession.cs` — Windows.Graphics.Capture of a screen or a window.
   `ScreenSource.cs` is the whole main screen. `WindowSource.cs` is one window, put together from
@@ -105,11 +106,18 @@ only one runs at a time and it locks its files.
   decides the size of the file. 720p was tried and left out (owner, 1 Jan 2027): small text was hard to read.
   The order of `Recording.BitRates` is in the settings files: add at the end only.
 - Paused must never show the live screen: a restart while paused shows black until Ctrl+Alt+P.
+- A break covers everything: `Gpu.SetCard` goes before the paused and the live picture, in the mirror and both videos too.
+  A new view loop gets the card in its constructor, or the live picture would show for a moment.
+- Held (Ctrl+Alt+F) ends by itself when something else is shown or the screens change. Held and break are never remembered.
+- The window on the extra screen is painted black before its first picture; Windows would show white.
 - One window chosen: nothing else may ever reach the extra screen. Closed or not to be captured:
   black, never back to the whole screen by itself. Every change goes black first, then prepares.
 - Recording: the file adds up the lengths of the pictures and of the sound, it does not keep their
   times. A hole in either moves everything after it. So every picture lasts until the next one, and
   missing sound is written as silence. After any change measure the offset in a finished file.
+- Times in `Recorder` are of two kinds: the clock, and the place in the file (`_cuts.InFile`), which stands still while the
+  recording is paused (Ctrl+Alt+F8). Lengths, picture numbers and samples are always of the second kind. The microphone stays
+  open during a pause, so that the first word afterwards is there; what it hears is thrown away, to the sample.
 - The view thread never waits for the recording: a picture too many is left out.
 - Test recordings hold the room's sound and perhaps the screen: use `--pattern`, delete them, never commit.
 - `Gpu.Marks` has the same order as the constants in the shader.
@@ -232,6 +240,19 @@ One fault found and repaired: around the middle of the screen the mirror did not
 (70 pixels off, only when the extra screen has another shape than the video); `MirrorForm._before` now keeps it.
 **Not tested yet:** a real extra screen, a real unplug, the owner's own programs. The owner will try it in the week after.
 
+0.13.0, never released by itself, went in together with 0.14.0: hold the view (Ctrl+Alt+F) and the break screen (Ctrl+Alt+B), keys and behaviour agreed with the owner.
+Tested on Windows 11 with `--pattern` in the preview window, pixels and finished files read back: held with the mouse far away, zoomed in and
+out, paused, released; break over live, paused, hidden, one window, a closed window; view restarted 5 times during a break (black,
+then the break, never live); both kinds of video, also begun during a break or with the film loop restarted: no live picture
+in between; picture missing, broken, 6000x3000 on its side; quit with the file dialog open; the tests of 0.12.0 again.
+The white flash at every start of the window is older and is repaired here too. **Not tested:** a real extra screen, a real unplug, the owner.
+
+0.14.0, not released: pause the recording (Ctrl+Alt+F8) and go on in the same file. Measured in finished files with a flashing window and
+a simulated microphone, three at once, 42 s with about 10 pauses each at random, clock right and wrong by 0.1% both ways: picture
+after sound from -19 to 35 ms, no more than without pauses; no flash and no tick from inside a pause; the length right within 0.03 s.
+Also: paused before it began, stopped and quit while paused, screens changed and the film loop restarted during a pause, the real
+microphone. **Not tested:** the owner, a very long pause, editing programs.
+
 `.github/workflows/build.yml` checks and builds every push to main and every pull request. To
 release: set `DvVersion` in `Directory.Build.props`, commit, then push the tag `v` + that version;
 the workflow makes the GitHub Release with `DemoView.exe`. Before that its job `attest` signs
@@ -243,7 +264,7 @@ without a message, look at `CaptureSession.cs` first, and at the last log line.
 
 ## Next
 
-Phases 2 and 3 and recording are done. First the owner tries 0.12.0 on a real extra screen (see Status). Nothing is agreed after that. Left out of recording on purpose: the sound of
+Phases 2 and 3 and recording are done. First the owner tries 0.12.0 to 0.14.0 on a real extra screen (see Status). Nothing is agreed after that. Left out of recording on purpose: the sound of
 programs, a camera, cutting.
 
 Start a phase only after the owner has tried the one before it on real screens.

@@ -39,6 +39,47 @@ public static class Recording
     }
 }
 
+// A recording that was paused in between: what was left out, and where a moment
+// is in the file. Times in 100 ns. Used by several threads.
+public sealed class Cuts
+{
+    readonly List<(long From, long To)> _cuts = []; // in order; the last one may be open
+
+    public bool Open { get { lock (_cuts) return _cuts.Count > 0 && _cuts[^1].To == long.MaxValue; } }
+
+    // Pauses, or goes on.
+    public void Toggle(long now)
+    {
+        lock (_cuts)
+        {
+            if (_cuts.Count > 0 && _cuts[^1].To == long.MaxValue) _cuts[^1] = (_cuts[^1].From, Math.Max(now, _cuts[^1].From));
+            else _cuts.Add((now, long.MaxValue));
+        }
+    }
+
+    // From the start of the file to this moment; stands still during a pause.
+    public long InFile(long start, long time)
+    {
+        var at = time - start;
+        lock (_cuts)
+            foreach (var (from, to) in _cuts)
+                at -= Math.Max(0, Math.Min(to, time) - Math.Max(from, start));
+        return at;
+    }
+
+    // The next piece from this moment on: whether it is left out, and where it ends.
+    public (bool Out, long End) Piece(long time)
+    {
+        lock (_cuts)
+            foreach (var (from, to) in _cuts)
+            {
+                if (time < from) return (false, from);
+                if (time < to) return (true, to);
+            }
+        return (false, long.MaxValue);
+    }
+}
+
 // Keeps the sound at the same time as the picture. A microphone has a clock of
 // its own, which is never exactly right: after an hour it can be a good part of
 // a second off. Every packet says when it was heard; from that the sound is

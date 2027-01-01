@@ -130,6 +130,52 @@ glide.Step(1, 3000, 700, Frame, both);
 for (var i = 0; i < 300; i++) all = glide.Step(ViewMath.Whole, 3000, 700, Frame, both);
 Equal((0.0, 3440.0, 1920), (all.SrcX, all.SrcW, all.DstW), "whole: reached softly");
 
+// ---- the view held ----
+var held = New();
+var gentle = new Motion(0.25, true);
+var place = held.Step(2, 1700, 700, Frame, gentle);
+Equal(place, held.Step(2, 3400, 1400, Frame, gentle, true), "held: the mouse goes far away");
+for (var i = 0; i < 200; i++) Equal(place, held.Step(2, 10 * i, 5, Frame, gentle, true), "held: and about");
+held.Restart();
+Equal(place, held.Step(2, 50, 50, Frame, gentle, true), "held: also after a pause");
+var near = place;
+for (var i = 0; i < 300; i++) near = held.Step(3, 50, 50, Frame, gentle, true);
+True(Math.Abs(near.SrcX + near.SrcW / 2 - place.SrcX - place.SrcW / 2) < 1 && near.Zoom == 3, "held: zoom goes in around the middle");
+for (var i = 0; i < 300; i++) near = held.Step(2, 50, 50, Frame, gentle, true);
+Equal(place, near, "held: and out again");
+var earlier = near;
+var jump = 0.0;
+for (var i = 0; i < 300; i++)
+{
+    near = held.Step(2, 50, 50, Frame, gentle);
+    jump = Math.Max(jump, Math.Abs(near.SrcX - earlier.SrcX));
+    earlier = near;
+}
+Equal((0.0, 0.0), (near.SrcX, near.SrcY), "let go: to the mouse");
+True(jump is > 5 and < 75, $"let go: softly, at most {jump:F0} pixels a picture");
+near = held.Step(2, 3400, 1400, Frame, gentle);
+True(near.SrcX + near.SrcW > 3400, "let go: afterwards the mouse is always inside again");
+held = New();
+held.Step(2, 1700, 700, Frame, new Motion(0, false));
+held.Step(2, 3000, 700, Frame, new Motion(0, false), true);
+Equal(New().Step(2, 3000, 700, Frame, new Motion(0, false)), held.Step(2, 3000, 700, Frame, new Motion(0, false)), "let go without softness: at once");
+held = New();
+held.Step(1, 1000, 700, Frame, gentle);
+for (var i = 0; i < 5; i++) place = held.Step(1, 3000, 700, Frame, gentle);
+Equal(place, held.Step(1, 3000, 700, Frame, gentle, true), "held in the middle of a movement: here");
+Equal(New().Step(2, 3000, 700, Frame, gentle), New().Step(2, 3000, 700, Frame, gentle, true), "held from the start: where the mouse is");
+held = New();
+held.Step(2, 1700, 700, Frame, gentle);
+held.Step(2, 3400, 700, Frame, gentle, true);
+for (var i = 0; i < 5; i++) place = held.Step(2, 3400, 700, Frame, gentle);
+Equal(place, held.Step(2, 3400, 700, Frame, gentle, true), "held again on the way back: here");
+
+// ---- the break ----
+Equal(("พักสักครู่", (string?)null), (new Settings().BreakText, new Settings().BreakPicture), "break: usual words");
+foreach (var none in new[] { "null", "\"\"", "\" \\n \"" }) Equal("พักสักครู่", Settings.FromJson($"{{\"BreakText\": {none}}}").BreakText, "break: never without words");
+Equal(300, Settings.BreakTextOr(new string('a', 5000)).Length, "break: not too long");
+Equal(("กลับมา 13.00", "C:/a.png"), (Settings.FromJson(new Settings { BreakText = "กลับมา 13.00", BreakPicture = "C:/a.png" }.ToJson()).BreakText, Settings.FromJson(new Settings { BreakPicture = "C:/a.png" }.ToJson()).BreakPicture), "break: remembered");
+
 // ---- hotkeys ----
 foreach (var (action, usual) in Shortcuts.All) Equal((Chord?)usual, Chord.Parse(usual.ToString()), $"hotkey {action}: written and read back");
 Equal("Ctrl+Alt++", new Chord(true, true, false, 0xBB).ToString(), "hotkey: plus");
@@ -168,6 +214,18 @@ Equal(("3.7", "1.9"), (Gb(0), Gb(1)), "video: size of the files");
 Equal((0, 1, 0, 0), (new Settings().Video, Settings.FromJson(new Settings { Video = 1 }.ToJson()).Video, Settings.FromJson("{\"Video\": 2}").Video, Settings.FromJson("{\"Video\": -1}").Video), "video: remembered and corrected");
 static string Gb(int kind) => Recording.GigabytesPerHour(Recording.BitRates[kind]).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture);
 for (var i = 0L; i < 200000; i += 997) Equal(i, Recording.PictureAt(Recording.TimeOf(i) + 1), "video: picture number and time");
+var cuts = new Cuts();
+Equal((400L, false, (false, long.MaxValue)), (cuts.InFile(100, 500), cuts.Open, cuts.Piece(500)), "recording paused: not yet");
+cuts.Toggle(1000);
+Equal((900L, 900L, true), (cuts.InFile(100, 1000), cuts.InFile(100, 5000), cuts.Open), "recording paused: the file stands still");
+Equal(((false, 1000L), (true, long.MaxValue)), (cuts.Piece(999), cuts.Piece(1000)), "recording paused: the sound is cut there");
+cuts.Toggle(3000);
+Equal((900L, 950L, false), (cuts.InFile(100, 3000), cuts.InFile(100, 3050), cuts.Open), "recording goes on without a gap");
+Equal((true, 3000L), cuts.Piece(2000), "recording goes on: where");
+cuts.Toggle(4000);
+cuts.Toggle(4500);
+Equal((1900L, 1400L), (cuts.InFile(100, 4500), cuts.InFile(100, 3500)), "recording paused twice");
+Equal((500L, 1000L), (cuts.InFile(2000, 3500), cuts.InFile(3000, 4200)), "recording paused before it began: only the rest counts");
 var sound = new short[480];
 for (var i = 0; i < 480; i++) sound[i] = (short)(i * 10);
 var longer = new short[482];

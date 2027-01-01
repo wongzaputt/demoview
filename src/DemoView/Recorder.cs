@@ -23,12 +23,16 @@ public sealed class Recorder
     volatile bool _stop;
     long _start = -1, _end = long.MaxValue, _asked = -1; // in 100 ns, see Clock
     int _dropped;
+    readonly Cuts _cuts = new();
 
     readonly int _bitRate;
 
     public Size Size { get; }
     public string File => _file;
-    public TimeSpan Elapsed => Volatile.Read(ref _start) is var s && s < 0 ? TimeSpan.Zero : TimeSpan.FromTicks(Math.Max(0, Clock() - s));
+    public TimeSpan Elapsed => Volatile.Read(ref _start) is var s && s < 0 ? TimeSpan.Zero : TimeSpan.FromTicks(Math.Max(0, _cuts.InFile(s, Clock())));
+
+    // Neither picture nor sound go into the file; it goes on without a gap.
+    public bool Paused => _cuts.Open;
 
     // openSound: null = without sound. tell: called on threads of the recorder;
     // Saved or Failed comes last.
@@ -51,7 +55,7 @@ public sealed class Recorder
         number = 0;
         var start = Volatile.Read(ref _start);
         if (start < 0 || _stop) return false;
-        number = Recording.PictureAt(Math.Max(0, Clock() - start - Behind));
+        number = Recording.PictureAt(Math.Max(0, _cuts.InFile(start, Clock() - Behind)));
         if (number <= _asked) return false;
         _asked = number;
         return true;
@@ -68,6 +72,8 @@ public sealed class Recorder
     }
 
     // ---- for the UI thread ----
+
+    public void TogglePause() { if (!_stop) _cuts.Toggle(Clock()); }
 
     // Returns at once; Saved or Failed follows.
     public void Stop()
@@ -92,7 +98,6 @@ public sealed class Recorder
             writer = new MediaWriter(_file, Size, _bitRate, _openSound != null);
             var w = writer;
             Volatile.Write(ref _start, Clock());
-            if (_stop) Volatile.Write(ref _end, _start + 2_000_000); // stopped before it began: not an empty file
             Log.Write($"Recording started, {Size.Width}x{Size.Height}, {_bitRate / 1e6:0.#} Mbit/s{(_openSound == null ? ", without sound" : "")}");
             if (_openSound != null)
             {
@@ -107,7 +112,7 @@ public sealed class Recorder
             sound?.Join();
             if (soundError != null) throw soundError;
             writer.Finish();
-            Log.Write($"Recording saved, {TimeSpan.FromTicks(Math.Max(0, _end - _start)).TotalSeconds:F0} s, {_dropped} pictures left out");
+            Log.Write($"Recording saved, {TimeSpan.FromTicks(Length).TotalSeconds:F0} s, {_dropped} pictures left out");
             writer.Dispose();
             writer = null;
             _tell(disk ? News.DiskFull : News.Saved, "");
@@ -121,6 +126,9 @@ public sealed class Recorder
             _tell(News.Failed, e.Message);
         }
     }
+
+    // Of the file. Stopped or paused before it began: not an empty one.
+    long Length => _end == long.MaxValue ? long.MaxValue : Math.Max(2_000_000, _cuts.InFile(_start, _end));
 
     void Pictures(MediaWriter writer, ref bool disk)
     {
@@ -145,7 +153,7 @@ public sealed class Recorder
             {
                 var late = writer.Waiting > 45;
                 if (late) _dropped++;
-                if (p.Number >= since && !late && Recording.TimeOf(p.Number) + _start < _end)
+                if (p.Number >= since && !late && Recording.TimeOf(p.Number) < Length)
                 {
                     Until(p.Number);
                     (last, var old) = (p.Picture, last);
@@ -155,7 +163,7 @@ public sealed class Recorder
             }
             else if (_stop) break;
             // Nothing comes: no extra screen. The last picture goes on.
-            else if (Recording.PictureAt(Clock() - _start) is var now && now > since + 9 && writer.Waiting <= 45) Until(now - 5);
+            else if (Recording.PictureAt(_cuts.InFile(_start, Clock())) is var now && now > since + 9 && writer.Waiting <= 45) Until(now - 5);
 
             if (Clock() - looked > 50_000_000) // every 5 s
             {
@@ -163,7 +171,7 @@ public sealed class Recorder
                 if (!disk && Free(_file) < 300_000_000) { disk = true; Log.Write("Recording stopped: the disk is full"); Stop(); }
             }
         }
-        Until(Math.Max(since + 1, Recording.PictureAt(_end - _start)));
+        Until(Math.Max(since + 1, Recording.PictureAt(Length)));
     }
 
     void Sound(MediaWriter writer)
@@ -175,8 +183,8 @@ public sealed class Recorder
         ISound? sound = null;
         long arrived = Clock(), tried = 0;
         var told = false;
-        long Samples(long clock) => (clock - _start) * Recording.SoundRate / 10_000_000;
-        long End() => _end == long.MaxValue ? long.MaxValue : Samples(_end); // not stopped yet: no end
+        long Samples(long clock) => _cuts.InFile(_start, clock) * Recording.SoundRate / 10_000_000;
+        long End() => Length is var l && l == long.MaxValue ? l : l * Recording.SoundRate / 10_000_000; // not stopped yet: no end
         void Silence(int count)
         {
             for (var at = track.Written - count; count > 0;)
@@ -215,22 +223,17 @@ public sealed class Recorder
                 if (count > 0)
                 {
                     arrived = Clock();
-                    var at = heard < 0 ? track.Written : Samples(heard);
-                    if (at >= End()) break;
-                    count = (int)Math.Min(count, End() - at);
-                    var before = track.Written;
-                    var (hole, skip, length) = track.Next(at, count);
-                    if (hole > 0)
+                    var from = heard < 0 ? arrived - count * 10_000_000L / Recording.SoundRate : heard;
+                    var over = false;
+                    // A pause may begin or end inside a packet.
+                    for (int done = 0, n; done < count && !over; done += n)
                     {
-                        // Written counts the packet too: the silence comes before it.
-                        for (int done = 0, n; done < hole; done += n)
-                            writer.WriteSound(silence.AsSpan(0, n = Math.Min(hole - done, silence.Length)), before + done);
+                        var time = from + done * 10_000_000L / Recording.SoundRate;
+                        var (left, end) = _cuts.Piece(time);
+                        n = end == long.MaxValue ? count - done : (int)Math.Clamp((end - time) * Recording.SoundRate / 10_000_000 + 1, 1, count - done);
+                        if (!left) over = !Write(heard < 0 ? track.Written : Samples(time), packet.AsSpan(done, n));
                     }
-                    if (length > 0)
-                    {
-                        Recording.Stretch(packet.AsSpan(skip, count - skip), made.AsSpan(0, length));
-                        writer.WriteSound(made.AsSpan(0, length), before + hole);
-                    }
+                    if (over) break;
                     continue;
                 }
                 // The last packets take a moment to arrive.
@@ -238,9 +241,27 @@ public sealed class Recorder
                 if (Clock() - arrived > 5_000_000) Silence(track.FillTo(Samples(Clock() - 4_000_000)));
                 Thread.Sleep(8);
             }
-            Silence(track.FillTo(Samples(_end)));
+            Silence(track.FillTo(End()));
         }
         finally { sound?.Dispose(); }
+
+        // False when it is after the end.
+        bool Write(long at, ReadOnlySpan<short> heard)
+        {
+            if (at >= End()) return false;
+            heard = heard[..(int)Math.Min(heard.Length, End() - at)];
+            var before = track.Written;
+            var (hole, skip, length) = track.Next(at, heard.Length);
+            // Written counts the packet too: the silence comes before it.
+            for (int done = 0, n; done < hole; done += n)
+                writer.WriteSound(silence.AsSpan(0, n = Math.Min(hole - done, silence.Length)), before + done);
+            if (length > 0)
+            {
+                Recording.Stretch(heard[skip..], made.AsSpan(0, length));
+                writer.WriteSound(made.AsSpan(0, length), before + hole);
+            }
+            return true;
+        }
 
         void Lost(COMException e)
         {

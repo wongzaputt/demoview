@@ -53,11 +53,11 @@ public readonly record struct Chord(bool Ctrl, bool Alt, bool Shift, int Key)
 // What can be done with a hotkey, and which one does it.
 public static class Shortcuts
 {
-    public const string ZoomIn = "ZoomIn", ZoomOut = "ZoomOut", ZoomReset = "ZoomReset", Hide = "Hide", Pause = "Pause", Lock = "Lock", Ring = "Ring", Record = "Record", RecordWindow = "RecordWindow", Quit = "Quit";
+    public const string ZoomIn = "ZoomIn", ZoomOut = "ZoomOut", ZoomReset = "ZoomReset", Hide = "Hide", Pause = "Pause", Lock = "Lock", Hold = "Hold", Break = "Break", Ring = "Ring", Record = "Record", RecordWindow = "RecordWindow", RecordPause = "RecordPause", Quit = "Quit";
 
     public static readonly (string Action, Chord Usual)[] All =
     [
-        (Hide, Alt('H')), (Pause, Alt('P')), (Lock, Alt('L')), (Ring, Alt('R')), (Record, Alt(0x78)), (RecordWindow, Alt(0x79)), // F9, F10: no letter, those are used by Word and Excel
+        (Hide, Alt('H')), (Pause, Alt('P')), (Hold, Alt('F')), (Break, Alt('B')), (Lock, Alt('L')), (Ring, Alt('R')), (Record, Alt(0x78)), (RecordWindow, Alt(0x79)), (RecordPause, Alt(0x77)), // F9, F10, F8: no letter, those are used by Word and Excel
         (ZoomIn, Alt(0xBB)), (ZoomOut, Alt(0xBD)), (ZoomReset, Alt('0')), (Quit, Alt('X')),
     ];
 
