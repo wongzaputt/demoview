@@ -18,6 +18,7 @@ public sealed record Settings
     public int MarkColor { get; init; }            // index in MarkStyle.Colors
     public Dictionary<string, string>? Keys { get; init; } // changed hotkeys only: see Shortcuts
     public string? Microphone { get; init; }       // its id; null = the one Windows uses, "" = no sound
+    public int Video { get; init; }                // index in Recording.BitRates
     public bool Mirror { get; init; }
     public int MirrorOpacity { get; init; } = 100; // per cent
     public int[]? MirrorBounds { get; init; }      // x, y, width, height; null = the usual place
@@ -36,6 +37,7 @@ public sealed record Settings
             Zoom = s.Zoom == ViewMath.Whole ? ViewMath.Whole : ViewMath.ZoomSteps.MinBy(z => Math.Abs(z - s.Zoom)),
             Smooth = Math.Clamp(s.Smooth, 0, Motion.Levels.Length - 1),
             MarkColor = s.MarkColor >= 0 && s.MarkColor < MarkStyle.Colors.Length ? s.MarkColor : 0,
+            Video = s.Video >= 0 && s.Video < Recording.BitRates.Length ? s.Video : 0,
             MirrorOpacity = (int)Math.Round(Math.Clamp(s.MirrorOpacity, 40, 100) / 10.0) * 10,
             MirrorBounds = s.MirrorBounds is [_, _, > 0, > 0] ? s.MirrorBounds : null,
         };

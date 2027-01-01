@@ -24,15 +24,17 @@ public sealed class Recorder
     long _start = -1, _end = long.MaxValue, _asked = -1; // in 100 ns, see Clock
     int _dropped;
 
+    readonly int _bitRate;
+
     public Size Size { get; }
     public string File => _file;
     public TimeSpan Elapsed => Volatile.Read(ref _start) is var s && s < 0 ? TimeSpan.Zero : TimeSpan.FromTicks(Math.Max(0, Clock() - s));
 
     // openSound: null = without sound. tell: called on threads of the recorder;
     // Saved or Failed comes last.
-    public Recorder(string file, Size size, Func<ISound>? openSound, Action<News, string> tell)
+    public Recorder(string file, Size size, int bitRate, Func<ISound>? openSound, Action<News, string> tell)
     {
-        (_file, Size, _openSound, _tell) = (file, size, openSound, tell);
+        (_file, Size, _bitRate, _openSound, _tell) = (file, size, bitRate, openSound, tell);
         _thread = new Thread(Run) { IsBackground = false, Name = "record" }; // not cut off when the program ends
         _thread.Start();
     }
@@ -87,11 +89,11 @@ public sealed class Recorder
         var disk = false;
         try
         {
-            writer = new MediaWriter(_file, Size, _openSound != null);
+            writer = new MediaWriter(_file, Size, _bitRate, _openSound != null);
             var w = writer;
             Volatile.Write(ref _start, Clock());
             if (_stop) Volatile.Write(ref _end, _start + 2_000_000); // stopped before it began: not an empty file
-            Log.Write($"Recording started, {Size.Width}x{Size.Height}{(_openSound == null ? ", without sound" : "")}");
+            Log.Write($"Recording started, {Size.Width}x{Size.Height}, {_bitRate / 1e6:0.#} Mbit/s{(_openSound == null ? ", without sound" : "")}");
             if (_openSound != null)
             {
                 sound = new Thread(() =>

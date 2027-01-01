@@ -101,7 +101,9 @@ only one runs at a time and it locks its files.
 - A view thread that does not turn for 5 s is given up and replaced (`ViewLoop.Stuck`, `LookForStuck`).
 - Waiting times must not count the time the PC sleeps, or a window is minimized: the clock runs on, and one look
   after waking would find everything late. So `Stuck` counts looks, and `WindowSource.Layer` caps each step.
-- The video is always 1920x1080, with black borders (owner's wish, for YouTube).
+- The video is always 1920x1080, with black borders (owner's wish, for YouTube), at 8 or 4 Mbit/s: the bit rate
+  decides the size of the file. 720p was tried and left out (owner, 1 Jan 2027): small text was hard to read.
+  The order of `Recording.BitRates` is in the settings files: add at the end only.
 - Paused must never show the live screen: a restart while paused shows black until Ctrl+Alt+P.
 - One window chosen: nothing else may ever reach the extra screen. Closed or not to be captured:
   black, never back to the whole screen by itself. Every change goes black first, then prepares.
@@ -199,6 +201,10 @@ restored after 5 s (all of 6 kinds of windows). After the repair 3 of 3 and 30 o
 thread and a window without a picture are still found after 5 s. Tested in the preview window. **Not tested yet:**
 a real sleep, a real unplug. The third: quitting while the question "no extra screen" was open went on as if the answer
 was yes, showed the preview for a moment and logged an error (3 of 3; after the repair 0 of 5).
+
+0.11.0, released as v0.11.0 on 1 Jan 2027: a usual and a small video file (menu "ขนาดไฟล์วิดีโอ"). Measured with a made-up 3440x1440 window,
+both at once: typing 4.5 and 3.3 Mbit/s, scrolling and moving pictures 8.0 and 4.1; no picture left out.
+Text of 9 points looks the same in both, also while scrolling. **Not tested:** real work, by the owner.
 
 `.github/workflows/build.yml` checks and builds every push to main and every pull request. To
 release: set `DvVersion` in `Directory.Build.props`, commit, then push the tag `v` + that version;

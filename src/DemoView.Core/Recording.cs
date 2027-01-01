@@ -4,10 +4,17 @@ namespace DemoView;
 
 public static class Recording
 {
-    public const int PicturesPerSecond = 30, SoundRate = 48000;
+    public const int PicturesPerSecond = 30, SoundRate = 48000, SoundBitRate = 128_000;
 
     // Always full HD, as video sites want it. Another shape gets black borders.
     public static readonly Size VideoSize = new(1920, 1080);
+
+    // The usual file and a small one. This decides how large a file gets; a
+    // still picture takes less. The order is in the settings.
+    public static readonly int[] BitRates = [8_000_000, 4_000_000];
+
+    // At most, with the sound.
+    public static double GigabytesPerHour(int bitRate) => (bitRate + SoundBitRate) * 3600.0 / 8 / 1e9;
 
     // How many pixels of the picture become one of the video.
     public static double Scale(Size picture) => Math.Max((double)picture.Width / VideoSize.Width, (double)picture.Height / VideoSize.Height);

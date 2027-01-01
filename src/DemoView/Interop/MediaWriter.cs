@@ -44,7 +44,7 @@ public sealed unsafe class MediaWriter : IDisposable
     uint _video, _audio;
     bool _started;
 
-    public MediaWriter(string file, Size size, bool sound)
+    public MediaWriter(string file, Size size, int bitRate, bool sound)
     {
         WinRt.Init();
         Com.Check(MFStartup(0x00020070, 0), "MFStartup");
@@ -52,18 +52,18 @@ public sealed unsafe class MediaWriter : IDisposable
         try
         {
             // Some graphics cards refuse a size: then the processor does it.
-            try { Start(file, size, sound, true); }
+            try { Start(file, size, bitRate, sound, true); }
             catch (COMException e)
             {
                 Log.Write("Recording without the graphics card's encoder: " + e.Message);
                 Com.Release(ref _writer);
-                Start(file, size, sound, false);
+                Start(file, size, bitRate, sound, false);
             }
         }
         catch { Dispose(); throw; }
     }
 
-    void Start(string file, Size size, bool sound, bool graphicsCard)
+    void Start(string file, Size size, int bitRate, bool sound, bool graphicsCard)
     {
         nint attributes = 0, video = 0, picture = 0, aac = 0, pcm = 0, writer;
         try
@@ -79,7 +79,7 @@ public sealed unsafe class MediaWriter : IDisposable
 
             Com.Check(MFCreateMediaType(&video), "MFCreateMediaType");
             Picture(video, H264, size);
-            Set(video, BitRate, 8_000_000);
+            Set(video, BitRate, (uint)bitRate);
             Set(video, Profile, 100); // High
             Set(video, KeyEvery, Recording.PicturesPerSecond * 2); // jumping in the video lands within 2 s
             _video = AddStream(video);
@@ -91,7 +91,7 @@ public sealed unsafe class MediaWriter : IDisposable
             {
                 Com.Check(MFCreateMediaType(&aac), "MFCreateMediaType");
                 Sound(aac, Aac);
-                Set(aac, BytesPerSecond, 16000); // 128 kbit/s
+                Set(aac, BytesPerSecond, Recording.SoundBitRate / 8);
                 _audio = AddStream(aac);
                 Com.Check(MFCreateMediaType(&pcm), "MFCreateMediaType");
                 Sound(pcm, Pcm);

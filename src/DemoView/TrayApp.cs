@@ -19,7 +19,7 @@ public sealed class TrayApp : ApplicationContext
     readonly System.Windows.Forms.Timer _quitOnce = new() { Interval = 2000 };
     readonly ToolStripMenuItem _hideItem, _pauseItem, _lockItem, _mirrorItem;
     readonly ToolStripMenuItem _opacityItem = new("ความทึบของหน้าต่างตัวอย่าง");
-    readonly ToolStripMenuItem _smoothItem = new("ความนุ่มของการเลื่อน"), _quietItem, _awakeItem, _screenItem = new("จอเสริมที่ใช้"), _showItem = new("แสดงอะไร"), _colorItem = new("สีของวงรอบเมาส์"), _ringItem, _clicksItem, _quitItem, _recordItem, _recordWindowItem, _microphoneItem = new("ไมโครโฟน");
+    readonly ToolStripMenuItem _smoothItem = new("ความนุ่มของการเลื่อน"), _quietItem, _awakeItem, _screenItem = new("จอเสริมที่ใช้"), _showItem = new("แสดงอะไร"), _colorItem = new("สีของวงรอบเมาส์"), _ringItem, _clicksItem, _quitItem, _recordItem, _recordWindowItem, _microphoneItem = new("ไมโครโฟน"), _videoItem = new("ขนาดไฟล์วิดีโอ");
     nint _only; // the window that is shown; 0 = the whole main screen
     int _opacity; // per cent
     readonly Icon _live = TrayIcon(Color.FromArgb(60, 170, 255)), _pausedIcon = TrayIcon(Color.FromArgb(255, 150, 40)), _hiddenIcon = TrayIcon(Color.Gray);
@@ -75,6 +75,8 @@ public sealed class TrayApp : ApplicationContext
             _colorItem.DropDownItems.Add(new ToolStripMenuItem(name, null, (_, _) => SetMarks(_settings with { MarkColor = color })) { Tag = color });
         _recordItem = new("บันทึกวิดีโอ", null, (_, _) => ToggleRecording());
         _recordWindowItem = new("บันทึกหน้าต่างที่ใช้อยู่", null, (_, _) => RecordActive());
+        foreach (var (name, kind) in new[] { ("1080p ปกติ", 0), ("1080p ไฟล์เล็ก", 1) })
+            _videoItem.DropDownItems.Add(new ToolStripMenuItem($"{name}  (ไม่เกินราว {Recording.GigabytesPerHour(Recording.BitRates[kind]).ToString("0.0", CultureInfo.InvariantCulture)} GB ต่อชั่วโมง)", null, (_, _) => SetVideo(kind)) { Tag = kind });
         _watch.Tick += (_, _) => LookForStuck();
         _watch.Start();
         _clock.Tick += (_, _) => ShowState();
@@ -123,7 +125,7 @@ public sealed class TrayApp : ApplicationContext
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.AddRange(new ToolStripItem[] { _screenItem, _awakeItem });
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.AddRange(new ToolStripItem[] { _recordItem, _recordWindowItem, _microphoneItem, new ToolStripMenuItem("เปิดโฟลเดอร์วิดีโอ", null, (_, _) => OpenVideos()) });
+        menu.Items.AddRange(new ToolStripItem[] { _recordItem, _recordWindowItem, _videoItem, _microphoneItem, new ToolStripMenuItem("เปิดโฟลเดอร์วิดีโอ", null, (_, _) => OpenVideos()) });
         _microphoneItem.DropDownItems.Add("…");
         _screenItem.DropDownItems.Add("…"); // so that it has an arrow; filled when the menu opens
         menu.Opening += (_, _) => { ListScreens(); ListWindows(); ListMicrophones(); ShowZoom(); _keys.Retry(); };
@@ -136,6 +138,7 @@ public sealed class TrayApp : ApplicationContext
         ShowZoom();
         ShowMotion();
         ShowMarks();
+        ShowVideo();
     }
 
     void AddKeys()
@@ -219,7 +222,7 @@ public sealed class TrayApp : ApplicationContext
         if (Recorder.Free(folder) < 1_000_000_000) { Balloon("ที่ว่างในดิสก์เหลือไม่ถึง 1 GB จึงไม่เริ่มบันทึก"); return; }
         var microphone = _settings.Microphone;
         Recorder? recorder = null;
-        recorder = _recorder = new Recorder(file, Recording.VideoSize, microphone == "" ? null : () => new Microphone(microphone),
+        recorder = _recorder = new Recorder(file, Recording.VideoSize, Recording.BitRates[_settings.Video], microphone == "" ? null : () => new Microphone(microphone),
             (news, text) => _ui.BeginInvoke(() => { if (ReferenceEquals(recorder, _recorder)) OnRecorder(news, text); }));
         if (film)
         {
@@ -253,6 +256,19 @@ public sealed class TrayApp : ApplicationContext
             Recorder.News.DiskFull => $"ดิสก์ใกล้เต็ม จึงหยุดบันทึก ส่วนที่อัดไว้อยู่ใน {name}",
             _ => "บันทึกวิดีโอไม่ได้หรือหยุดกลางคัน ส่วนที่อัดไว้แล้วอาจยังเปิดดูได้\n" + text,
         });
+    }
+
+    // For the next recording.
+    void SetVideo(int kind)
+    {
+        _settings = _settings with { Video = kind };
+        ShowVideo();
+        Remember();
+    }
+
+    void ShowVideo()
+    {
+        foreach (ToolStripMenuItem i in _videoItem.DropDownItems) i.Checked = (int)i.Tag! == _settings.Video;
     }
 
     void ListMicrophones()
@@ -740,6 +756,7 @@ public sealed class TrayApp : ApplicationContext
         var time = rec ? _recorder!.Elapsed.ToString(_recorder.Elapsed.TotalHours >= 1 ? @"h\:mm\:ss" : @"m\:ss", CultureInfo.InvariantCulture) : "";
         _recordItem.Checked = rec;
         _recordWindowItem.Enabled = !rec;
+        _videoItem.Enabled = !rec; // a file keeps what it began with
         _recordItem.Enabled = !_finishing;
         _recordItem.Text = _finishing ? "กำลังปิดไฟล์วิดีโอ…" : rec ? "หยุดบันทึกวิดีโอ  " + time : _form == null && _only == 0 ? "บันทึกวิดีโอจอหลัก" : "บันทึกวิดีโอ";
         var tip = "DemoView — " + (rec ? $"กำลังบันทึก{(!_filming ? "" : _filmed == 0 ? "จอหลัก" : _filmed == ViewLoop.ActiveWindow ? "หน้าต่างที่ใช้อยู่" : "เฉพาะหน้าต่าง")} {time} — " : "") + (_hidden ? "ซ่อนอยู่ — " : "") + (_only == 0 ? "" : _only == ViewLoop.NoWindow ? "จอดำ ไม่มีหน้าต่างที่เลือก — " : "เฉพาะหน้าต่าง — ") + (_paused ? "หยุดภาพอยู่ — " : "") + _state;
