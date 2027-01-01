@@ -193,11 +193,12 @@ After that: 230 tips, a real file dialog, switching between two programs, switch
 thread made stuck on purpose. For about 0.2 s a dialog that just opened is black. **Not tested:** a PC with
 no extra screen at all. The owner tried the repaired one: works well.
 
-0.10.1, not released: two faults, both made to happen first. A paused picture turned black after a sleep (2 of 3
+0.10.1, released as v0.10.1 on 1 Jan 2027: three faults, all made to happen first. A paused picture turned black after a sleep (2 of 3
 with the whole program frozen for 12 s); a chosen window that was minimized while the screens changed was black when
 restored after 5 s (all of 6 kinds of windows). After the repair 3 of 3 and 30 of 30 are right, and a hung view
 thread and a window without a picture are still found after 5 s. Tested in the preview window. **Not tested yet:**
-a real sleep, a real unplug.
+a real sleep, a real unplug. The third: quitting while the question "no extra screen" was open went on as if the answer
+was yes, showed the preview for a moment and logged an error (3 of 3; after the repair 0 of 5).
 
 `.github/workflows/build.yml` checks and builds every push to main and every pull request. To
 release: set `DvVersion` in `Directory.Build.props`, commit, then push the tag `v` + that version;

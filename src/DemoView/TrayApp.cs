@@ -597,6 +597,7 @@ public sealed class TrayApp : ApplicationContext
                 "ไม่พบจอเสริม\n\nถ้าต่อจอไว้แล้ว ให้กด Win+P แล้วเลือก \"ขยาย\" (Extend)\n\n" +
                 "ต้องการทดลองโดยเปิดหน้าต่างจำลองจอเสริมขนาด 1920x1080 หรือไม่?\n(ตอบ \"ไม่\" โปรแกรมจะรอจนกว่าจะต่อจอเสริม ระหว่างรอบันทึกวิดีโอจอหลักได้จากไอคอน)",
                 "DemoView", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Information);
+            if (_closing) return; // quit by hotkey or menu meanwhile: the answer is then "yes" by itself
             if (answer == DialogResult.Cancel) { Quit("no extra screen, cancelled"); return; }
             if (answer == DialogResult.Yes) _preview = new Size(1920, 1080);
             StartView(false); // a screen may have been plugged in meanwhile
